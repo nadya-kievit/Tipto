@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { gameSocketUrl, getGame, quitGame, restartGame } from '../../services/api'
+import { playSound, prepareSoundEffects } from '../../services/soundEffects'
 import Header from '../Header'
 import Board from './board/Board'
 import CursorPiece from './piece/CursorPiece'
@@ -28,6 +29,8 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 	const socketRef = useRef(null)
 	const revisionRef = useRef(-1)
 	const lastServerNoticeRef = useRef('')
+	const moveCountRef = useRef(null)
+	const pendingPlacementRef = useRef(null)
 	const lastHoverTargetRef = useRef(null)
 	const [cursorStart, setCursorStart] = useState({ x: 0, y: 0 })
 	const lastWheelRef = useRef(-Infinity)
@@ -105,6 +108,13 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 		[isPhoneGame, pieces, playablePieceNames, selectedPieceName]
 	)
 	const phoneSelectedPiece = isPhoneGame ? selectedPiece : null
+	const noticeMessage = game && credentials ? getNewGameNotice('', lastMessage, dismissedMessages) : ''
+
+	useEffect(() => prepareSoundEffects(), [])
+
+	useEffect(() => {
+		if (noticeMessage) playSound('notification')
+	}, [noticeMessage])
 
 	const winners = useMemo(() => {
 		const winnerIds = game?.winnerIds?.length
@@ -134,6 +144,16 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 		const revision = snapshot.revision ?? 0
 		if (revision < revisionRef.current) return
 		revisionRef.current = revision
+		const moveCount = snapshot.moveHistory?.length || 0
+		if (moveCountRef.current !== null && moveCount > moveCountRef.current) {
+			const newMoves = snapshot.moveHistory.slice(moveCountRef.current)
+			const pending = pendingPlacementRef.current
+			const isLocalConfirmation = move => pending && move.playerId === pending.playerId && move.pieceName === pending.pieceName
+			if (newMoves.some(move => !isLocalConfirmation(move))) playSound('place-piece')
+			if (newMoves.some(isLocalConfirmation)) pendingPlacementRef.current = null
+		}
+		if (moveCount < moveCountRef.current) pendingPlacementRef.current = null
+		moveCountRef.current = moveCount
 		setGame(snapshot)
 		const notice = getNewGameNotice(lastServerNoticeRef.current, snapshot.notice)
 		lastServerNoticeRef.current = snapshot.notice || ''
@@ -195,6 +215,7 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 			}
 
 			if (message.type === 'error') {
+				pendingPlacementRef.current = null
 				setLastMessage(message.reason)
 			}
 		}
@@ -386,6 +407,8 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 			pieceName: piece.name,
 			cells,
 		}))
+		pendingPlacementRef.current = { playerId: credentials.playerId, pieceName: piece.name }
+		playSound('place-piece')
 
 		clearSelection()
 	}
@@ -465,7 +488,6 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 		setDismissedMessages(dismissed)
 		setLastMessage('')
 	}
-	const noticeMessage = getNewGameNotice('', lastMessage, dismissedMessages)
 	const notice = noticeMessage ? (
 		<div className="gameNotice" role="status">
 			<span>{noticeMessage}</span>

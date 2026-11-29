@@ -54,6 +54,7 @@ try {
   }
   await page('Page.enable')
   await page('Runtime.enable')
+  await page('Page.bringToFront')
   const players = Array.from({ length: 6 }, (_, i) => ({
     id: `p${i}`, name: `Player ${i}`, settingsPlayerKey: `slot${i}`,
     color: ['Purple', 'Orange', 'Red', 'Blue', 'Green', 'Yellow'][i],
@@ -74,8 +75,18 @@ try {
   await page('Page.addScriptToEvaluateOnNewDocument', { source: `
     localStorage.setItem('tipto-player-popover-test',JSON.stringify({playerId:'p0',playerToken:'test'}));
     const game=${JSON.stringify(game)}, nativeFetch=fetch, NativeSocket=WebSocket;
+    window.__gameFixture=game;
+    window.__soundCount=0;
+    const nativePlay=HTMLMediaElement.prototype.play;
+    window.__soundEvents=[];
+    HTMLMediaElement.prototype.play=function(){
+      return nativePlay.call(this).then(()=>{
+        window.__soundCount++;
+        window.__soundEvents.push({src:this.src,muted:this.muted,volume:this.volume,duration:this.duration});
+      });
+    };
     window.fetch=(url,options)=>String(url).includes('/games/popover-test')?Promise.resolve(new Response(JSON.stringify(game),{status:200,headers:{'Content-Type':'application/json'}})):nativeFetch(url,options);
-    window.WebSocket=class {static OPEN=1;constructor(url,protocols){if(!String(url).includes('/games/popover-test/'))return new NativeSocket(url,protocols);this.readyState=1}close(){this.readyState=3}send(){}};
+    window.WebSocket=class {static OPEN=1;constructor(url,protocols){if(!String(url).includes('/games/popover-test/'))return new NativeSocket(url,protocols);this.readyState=1;window.__gameSocket=this}close(){this.readyState=3}send(){}};
   ` })
   await page('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false })
   await page('Page.navigate', { url: `${base}/game/popover-test` })
@@ -169,21 +180,74 @@ try {
     await page('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 })
     await page('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 })
   }
-  for (const width of [900, 720]) {
-    await page('Emulation.setDeviceMetricsOverride', { width, height: 1200, deviceScaleFactor: 1, mobile: false })
+  for (const [width, height] of [[1920, 1080], [1366, 768], [900, 1200], [720, 1200]]) {
+    await page('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
     for (const pieceName of ['P2', 'P3']) {
-      const fit = await evaluate(`(() => {
-        const card = document.querySelector('.pieceCardGrid [data-piece-name="${pieceName}"]');
-        const shape = card.querySelector('.pieceShape').getBoundingClientRect();
-        const cell = card.querySelector('.pieceFinishTile').getBoundingClientRect();
-        return { width: shape.width, height: shape.height, cellWidth: cell.width, cellHeight: cell.height,
-          cardWidth: card.clientWidth, cardHeight: card.clientHeight };
-      })()`)
-      assert.ok(fit.cellWidth > 0 && fit.cellWidth <= 20 && Math.abs(fit.cellWidth - fit.cellHeight) < 0.05 &&
-        fit.width <= fit.cardWidth - 12 + 0.55 && fit.height <= fit.cardHeight - 12 + 0.55,
-      `Portrait preview for ${pieceName} fits at ${width}px: ${JSON.stringify(fit)}`)
+      await evaluate(`document.querySelector('.pieceCardGrid [data-piece-name="${pieceName}"]').click()`)
+      for (let turn = 0; turn < 4; turn++) {
+        const fit = await evaluate(`(() => {
+          const card = document.querySelector('.pieceCardGrid [data-piece-name="${pieceName}"]');
+          const shape = card.querySelector('.pieceShape').getBoundingClientRect();
+          const cell = card.querySelector('.pieceFinishTile').getBoundingClientRect();
+          return { width: shape.width, height: shape.height, cellWidth: cell.width, cellHeight: cell.height,
+            cardWidth: card.clientWidth, cardHeight: card.clientHeight };
+        })()`)
+        assert.ok(fit.cellWidth > 0 && fit.cellWidth <= 20 && Math.abs(fit.cellWidth - fit.cellHeight) < 0.05 &&
+          fit.width <= fit.cardWidth - 12 + 0.55 && fit.height <= fit.cardHeight - 12 + 0.55,
+        `Piece preview for ${pieceName} fits at ${width}x${height}: ${JSON.stringify(fit)}`)
+        await page('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39, nativeVirtualKeyCode: 39 })
+        await page('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39, nativeVirtualKeyCode: 39 })
+      }
+      await page('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 })
+      await page('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 })
     }
   }
+  const soundCount = () => evaluate('window.__soundCount')
+  const expectSound = async (action, label, count = 1) => {
+    const before = await soundCount()
+    await action()
+    await wait(100)
+    assert.equal(await soundCount(), before + count, label)
+  }
+  await expectSound(() => evaluate(`document.querySelector('.pieceCardGrid button').click()`), 'Selecting stays silent', 0)
+  await expectSound(() => page('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 }), 'Rotating stays silent', 0)
+  await expectSound(() => page('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 }), 'Flipping stays silent', 0)
+  const placedPiece = await evaluate(`document.querySelector('.pieceCardGrid [aria-pressed="true"]').dataset.pieceName`)
+  const target = await evaluate(`(() => {
+    const rect=document.querySelector('.gameBoardGrid .tile[data-row="0"][data-col="0"]').getBoundingClientRect();
+    return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};
+  })()`)
+  await page('Input.dispatchMouseEvent', { type: 'mouseMoved', ...target })
+  await wait(100)
+  await expectSound(async () => {
+    await page('Input.dispatchMouseEvent', { type: 'mousePressed', ...target, button: 'left', clickCount: 1 })
+    await page('Input.dispatchMouseEvent', { type: 'mouseReleased', ...target, button: 'left', clickCount: 1 })
+  }, 'Placing a piece plays immediately before server confirmation')
+  await expectSound(() => evaluate(`(() => {
+    const game=window.__gameFixture;
+    game.revision++; game.currentPlayerId='p1';
+    game.moveHistory.push({playerId:'p0',pieceName:${JSON.stringify(placedPiece)},cells:[]});
+    window.__gameSocket.onmessage({data:JSON.stringify({type:'game_state',game})});
+  })()`), 'The server confirmation does not duplicate the local placement sound', 0)
+  await expectSound(() => evaluate(`(() => {
+    const game=window.__gameFixture;
+    game.revision++; game.currentPlayerId='p1';
+    game.moveHistory.push({playerId:'p1',pieceName:'P0',cells:[]});
+    window.__gameSocket.onmessage({data:JSON.stringify({type:'game_state',game})});
+  })()`), 'Another player placing a piece plays once')
+  await expectSound(() => evaluate(`(() => {
+    const game=window.__gameFixture;
+    game.revision++; game.currentPlayerId='p0';
+    window.__gameSocket.onmessage({data:JSON.stringify({type:'game_state',game})});
+  })()`), 'Becoming the current player stays silent', 0)
+  await expectSound(() => evaluate(`window.__gameSocket.onmessage({data:JSON.stringify({type:'error',reason:'Test notification'})})`), 'A visible notification plays one sound')
+  const beforeRepeat = await soundCount()
+  await evaluate(`window.__gameSocket.onmessage({data:JSON.stringify({type:'game_state',game:window.__gameFixture})})`)
+  await wait(100)
+  assert.equal(await soundCount(), beforeRepeat, 'Repeated snapshots do not replay placement or turn sounds')
+  const soundEvents = await evaluate('window.__soundEvents')
+  assert.deepEqual(soundEvents.map(event => new URL(event.src).pathname), ['/sounds/place-piece.mp3', '/sounds/place-piece.mp3', '/sounds/notification.mp3'])
+  assert.ok(soundEvents.every(event => !event.muted && event.volume === 1 && event.duration > 0), 'Native audio playback succeeds unmuted at full volume')
   assert.deepEqual(errors, [], 'Browser runtime errors')
   console.log('Player pieces browser checks passed: placement, overlay, stable layout, filtering, sizing and dismissal')
 } finally {

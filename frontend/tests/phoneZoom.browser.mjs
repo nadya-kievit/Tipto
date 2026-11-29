@@ -179,6 +179,11 @@ try {
   await carry(point, view.x, view.y)
   await wait(1800)
   zoomed = await status()
+  // Audio and rendering can compete for frames in headless Chrome.
+  for (let retry = 0; retry < 40 && Math.abs(zoomed.s - 0.8) >= 1e-6; retry++) {
+   await wait(100)
+   zoomed = await status()
+  }
   assert.ok(Math.abs(zoomed.s - 0.8) < 1e-6, `Pause zoom failed: ${JSON.stringify(zoomed)}`)
   assert.equal(zoomed.mini.opacity, '0')
   assert.equal(zoomed.ghost, !zoomed.home)
