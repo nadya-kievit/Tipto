@@ -88,6 +88,7 @@ function App() {
 		navigateTo('/')
 	}, [navigateTo])
 	const handleStartPlaying = useCallback(gameId => navigateTo(`/game/${gameId}`), [navigateTo])
+	const handleNewGame = useCallback(gameId => navigateTo(`/lobby/${gameId}`), [navigateTo])
 	const handleNeedsSession = useCallback(() => navigateTo(`/lobby/${route.gameId}`), [navigateTo, route.gameId])
 
 
@@ -145,6 +146,7 @@ function App() {
 					key={route.gameId}
 					gameId={route.gameId}
 					onLeaveGame={handleLeaveRoom}
+					onNewGame={handleNewGame}
 					onNeedsColor={handleNeedsSession}
 					isPhoneGame={isPhoneGame}
 					onRegisterLeave={registerLeave}

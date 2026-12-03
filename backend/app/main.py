@@ -257,6 +257,7 @@ def create_game_state(game_id, settings):
         "winnerId": None,
         "winnerIds": [],
         "leaderboard": [],
+        "nextGameId": None,
     }
 
 
@@ -321,6 +322,7 @@ def game_snapshot(game, viewer_id=None):
         "winnerId": game["winnerId"],
         "winnerIds": game.get("winnerIds", []),
         "leaderboard": game["leaderboard"],
+        "nextGameId": game.get("nextGameId"),
         "availableColors": [
             option for option in PLAYER_COLORS
             if not any(
@@ -1376,43 +1378,61 @@ async def quit_game(game_id: str, request: QuitRequest):
     return {"success": True}
 
 
-def reset_match(game, player):
-    if game["status"] != "finished":
-        raise HTTPException(status_code=409, detail="Only finished games can be restarted.")
-
-    winner_id = game["winnerId"] or next(iter(game.get("winnerIds", [])), None)
-    game["board"] = Board(game["boardConfig"])
-    game["moveHistory"] = []
-    game["status"] = "playing"
-    game["hasStarted"] = True
-    game["winnerId"] = None
-    game["winnerIds"] = []
-    game["leaderboard"] = []
-
-    for joined_player in game["players"]:
-        joined_player["pieces"] = make_piece_set()
-        joined_player["isOutOfMoves"] = False
-
-    assign_start_positions(game)
-
-    game["currentTurnIndex"] = next(
-        (index for index, joined_player in enumerate(game["players"]) if joined_player["id"] == winner_id),
-        game["players"].index(player),
+def make_rematch_lobby(game, game_id):
+    lobby = create_game_state(game_id, GameSettingsRequest(
+        boardLayout=game["settings"]["boardLayout"],
+        playerCount=game["settings"]["playerCount"],
+        moveTimeLimitSeconds=game["settings"]["moveTimeLimitSeconds"],
+        lobbyMode=True,
+    ))
+    lobby["settings"] = deepcopy(game["settings"])
+    lobby["players"] = deepcopy(game["players"])
+    lobby["nextPlayerNumber"] = game["nextPlayerNumber"]
+    humans = [player for player in lobby["players"] if not player.get("isBot")]
+    lobby["adminPlayerId"] = next(
+        (player["id"] for player in humans if player["id"] == game["adminPlayerId"]),
+        min(humans, key=lambda player: player["joinedOrder"])["id"],
     )
-    first_player = game["players"][game["currentTurnIndex"]]
-    game["notice"] = f'New game started. {first_player["name"]} goes first.'
-    start_current_turn(game)
+    for player in lobby["players"]:
+        player["pieces"] = make_piece_set()
+        player["isOutOfMoves"] = False
+        player["startPosition"] = None
+        player["corner"] = None
+        player["connected"] = player.get("isBot", False)
+    return lobby
 
 
 @app.post("/games/{game_id}/restart")
 async def restart_game(game_id: str, request: RestartRequest):
-    async with edit_game(game_id) as game:
+    async with game_locks.setdefault(game_id, asyncio.Lock()):
+        game = get_game_or_404(game_id)
         player = authenticate_player(game, request.playerId, request.playerToken)
-        reset_match(game, player)
-    await broadcast_game(game_id)
-    schedule_turn(game_id)
+        if game["status"] != "finished":
+            raise HTTPException(status_code=409, detail="Only finished games can be restarted.")
+        if game.get("nextGameId"):
+            return game_snapshot(get_game_or_404(game["nextGameId"]), player["id"])
 
-    return game_snapshot(game, player["id"])
+        store = game_store()
+        while True:
+            next_id = f"{secrets.randbelow(1_000_000):06d}"
+            if next_id in games or next_id in reserved_game_ids:
+                continue
+            reserved_game_ids.add(next_id)
+            try:
+                lobby = make_rematch_lobby(game, next_id)
+                previous = deepcopy(game)
+                previous["nextGameId"] = next_id
+                previous["revision"] = game["revision"] + 1
+                if store is not None and not await write_game(store.create_rematch, previous, lobby, game["revision"]):
+                    continue
+                games[next_id] = lobby
+                connections[next_id] = set()
+                publish_game(game, previous)
+                break
+            finally:
+                reserved_game_ids.discard(next_id)
+    await broadcast_game(game_id)
+    return game_snapshot(lobby, player["id"])
 
 
 @app.post("/games/{game_id}/validate-move")

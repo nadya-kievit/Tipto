@@ -656,7 +656,7 @@ def test_game_finishes_as_a_tie_when_leaders_have_the_same_score():
     assert "Tie between Blue and Red with 5 blocks" in state["notice"]
 
 
-def test_tied_game_restarts_with_a_tied_leader_first():
+def test_tied_game_opens_a_new_waiting_lobby():
     game_id, players = create_joined_game()
     game = games[game_id]
 
@@ -671,12 +671,15 @@ def test_tied_game_restarts_with_a_tied_leader_first():
     state = response.json()
 
     assert response.status_code == 200
-    assert state["currentPlayerId"] == players[0]["playerId"]
+    assert state["gameId"] != game_id
+    assert state["status"] == "waiting"
+    assert state["lobbyMode"] is True
+    assert state["currentPlayerId"] is None
     assert state["winnerId"] is None
     assert state["winnerIds"] == []
 
 
-def test_finished_game_can_restart_with_same_players_and_winner_first():
+def test_finished_game_creates_a_new_lobby_with_same_players_and_settings():
     game_id, players = create_joined_game()
     game = games[game_id]
     game["board"].place_piece([{"row": 0, "col": 0}], player=players[1]["playerId"])
@@ -693,9 +696,17 @@ def test_finished_game_can_restart_with_same_players_and_winner_first():
     state = response.json()
 
     assert response.status_code == 200
-    assert state["status"] == "playing"
-    assert state["currentPlayerId"] == players[1]["playerId"]
+    assert state["gameId"] != game_id
+    assert state["status"] == "waiting"
+    assert state["currentPlayerId"] is None
+    assert state["settings"] == game["settings"]
+    assert state["adminPlayerId"] == players[0]["playerId"]
     assert len(state["players"]) == 4
     assert state["board"][0][0]["occupied"] is False
     assert all(not piece["placed"] for player in state["players"] for piece in player["pieces"])
-    assert "Red goes first" in state["notice"]
+    assert state["turnNumber"] == 0
+    assert state["turnEndsAt"] is None
+    assert state["moveHistory"] == []
+    assert game["status"] == "finished"
+    assert game["board"].get_grid()[0][0]["occupied"] is True
+    assert game["nextGameId"] == state["gameId"]

@@ -1,4 +1,5 @@
 import asyncio
+from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
@@ -6,6 +7,7 @@ from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 
 import app.main as main
+from app.game_store import GameDatabaseUnavailable
 from app.game.board_layouts import BOARD_CONFIGS
 
 
@@ -55,6 +57,86 @@ def change_settings(client, room_id, credentials, **changes):
 
 def socket_url(room_id, credentials):
     return f'/games/{room_id}/ws?playerId={credentials["playerId"]}&token={credentials["playerToken"]}'
+
+
+def test_new_game_preserves_profiles_bots_settings_and_notifies_every_player(client):
+    room_id, host = new_lobby(client)
+    guest = join(client, room_id)
+    assert change_settings(client, room_id, host, boardLayout="rooms", moveTimeLimitSeconds=85).is_success
+    assert client.patch(f"/games/{room_id}/profile", json={**host, "name": "Host name", "color": "Blue"}).is_success
+    assert client.patch(f"/games/{room_id}/profile", json={**guest, "name": "Guest name", "color": "Red"}).is_success
+    assert client.post(f"/games/{room_id}/bots", json=host).is_success
+    assert client.post(f"/games/{room_id}/start", json=host).is_success
+    main.finish_game(main.games[room_id])
+    original = state(client, room_id)
+
+    with client.websocket_connect(socket_url(room_id, guest)) as socket:
+        socket.receive_json()
+        response = client.post(f"/games/{room_id}/restart", json=host)
+        assert response.is_success
+        lobby = response.json()
+        redirected = socket.receive_json()["game"]
+        assert redirected["nextGameId"] == lobby["gameId"] != room_id
+        assert redirected["status"] == "finished"
+
+    assert lobby["lobbyMode"] and lobby["status"] == "waiting"
+    assert lobby["settings"] == original["settings"]
+    assert lobby["adminPlayerId"] == host["playerId"]
+    fields = ("id", "name", "color", "settingsPlayerKey", "isBot")
+    assert [[player[field] for field in fields] for player in lobby["players"]] == [
+        [player[field] for field in fields] for player in original["players"]
+    ]
+    for credentials in [host, guest]:
+        response = client.get(f'/games/{lobby["gameId"]}', headers={
+            "X-Player-Id": credentials["playerId"], "X-Player-Token": credentials["playerToken"],
+        })
+        assert response.is_success
+        assert client.post(f"/games/{room_id}/restart", json=credentials).json()["gameId"] == lobby["gameId"]
+    assert len(main.games) == 2, "Repeated requests reuse the same new lobby"
+    assert client.post(f'/games/{lobby["gameId"]}/start', json=guest).status_code == 403
+    assert client.post(f'/games/{lobby["gameId"]}/start', json=host).json()["status"] == "playing"
+
+
+def test_restart_rejects_unfinished_games_and_invalid_credentials(client):
+    room_id, host = new_lobby(client)
+    assert client.post(f"/games/{room_id}/restart", json=host).status_code == 409
+    assert client.post(f"/games/{room_id}/restart", json={**host, "playerToken": "wrong"}).status_code == 403
+    assert len(main.games) == 1
+
+
+def test_simultaneous_new_game_requests_create_only_one_lobby(client):
+    room_id, host = new_lobby(client)
+    guest = join(client, room_id)
+    client.post(f"/games/{room_id}/start", json=host)
+    main.finish_game(main.games[room_id])
+
+    async def restart_together():
+        return await asyncio.gather(*[
+            main.restart_game(room_id, main.RestartRequest(**credentials))
+            for credentials in [host, guest]
+        ])
+
+    results = asyncio.run(restart_together())
+    assert results[0]["gameId"] == results[1]["gameId"] != room_id
+    assert len(main.games) == 2
+
+
+def test_failed_rematch_save_does_not_redirect_players_or_publish_a_new_room(client, monkeypatch):
+    room_id, host = new_lobby(client)
+    client.post(f"/games/{room_id}/bots", json=host)
+    client.post(f"/games/{room_id}/start", json=host)
+    main.finish_game(main.games[room_id])
+    original = deepcopy(main.games[room_id])
+
+    def fail_save(*args):
+        raise GameDatabaseUnavailable
+
+    monkeypatch.setattr(main.app.state, "game_store", SimpleNamespace(create_rematch=fail_save))
+    assert client.post(f"/games/{room_id}/restart", json=host).status_code == 503
+    assert len(main.games) == 1
+    assert main.games[room_id]["nextGameId"] is None
+    assert main.games[room_id]["revision"] == original["revision"]
+    assert not main.reserved_game_ids
 
 
 def test_default_lobby_has_host_editable_profile_and_no_automatic_start(client):

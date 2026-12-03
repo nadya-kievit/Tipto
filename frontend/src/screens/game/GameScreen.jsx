@@ -22,7 +22,7 @@ import './styles/phone.css'
 const EMPTY_BOARD = []
 
 
-function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhoneGame = false }) {
+function GameScreen({ gameId, onLeaveGame, onNewGame, onNeedsColor, onRegisterLeave, isPhoneGame = false }) {
 	const { uiScale, style: uiScaleStyle } = useUiScale()
 
 	const storageKey = `tipto-player-${gameId}`
@@ -31,6 +31,7 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 	const lastServerNoticeRef = useRef('')
 	const moveCountRef = useRef(null)
 	const pendingPlacementRef = useRef(null)
+	const nextGameRef = useRef(null)
 	const lastHoverTargetRef = useRef(null)
 	const [cursorStart, setCursorStart] = useState({ x: 0, y: 0 })
 	const lastWheelRef = useRef(-Infinity)
@@ -162,10 +163,21 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 		clearSelection()
 	}, [clearSelection, selectedPiece])
 
+	const moveToLobby = useCallback(nextGameId => {
+		if (!credentials || nextGameRef.current === nextGameId) return
+		localStorage.setItem(`tipto-player-${nextGameId}`, JSON.stringify(credentials))
+		nextGameRef.current = nextGameId
+		onNewGame(nextGameId)
+	}, [credentials, onNewGame])
+
 	const receiveGame = useCallback(snapshot => {
 		const revision = snapshot.revision ?? 0
 		if (revision < revisionRef.current) return
 		revisionRef.current = revision
+		if (snapshot.nextGameId) {
+			moveToLobby(snapshot.nextGameId)
+			return
+		}
 		const moveCount = snapshot.moveHistory?.length || 0
 		if (moveCountRef.current !== null && moveCount > moveCountRef.current) {
 			const newMoves = snapshot.moveHistory.slice(moveCountRef.current)
@@ -180,7 +192,7 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 		const notice = getNewGameNotice(lastServerNoticeRef.current, snapshot.notice)
 		lastServerNoticeRef.current = snapshot.notice || ''
 		if (notice) setLastMessage(notice)
-	}, [])
+	}, [moveToLobby])
 
 	useEffect(() => {
 		if (game && !credentials) {
@@ -387,8 +399,7 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 
 		try {
 			const restartedGame = await restartGame(gameId, credentials)
-			receiveGame(restartedGame)
-			clearSelection()
+			moveToLobby(restartedGame.gameId)
 		} catch (err) {
 			setLastMessage(err.message)
 		} finally {

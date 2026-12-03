@@ -169,6 +169,38 @@ def test_failed_save_keeps_previous_room_and_last_player_leaving_deletes_it(save
         assert client.get(path).status_code == 404
 
 
+def test_rematch_lobby_and_redirect_survive_server_restart(saved_game_client):
+    connect, room_ids, _ = saved_game_client
+    with connect() as client:
+        room = client.post("/games", json={"settings": {
+            "lobbyMode": True, "boardLayout": "rooms", "moveTimeLimitSeconds": 85,
+        }}).json()
+        room_ids.append(room["gameId"])
+        path = f'/games/{room["gameId"]}'
+        host = client.post(f"{path}/join", json={"adminToken": room["adminToken"], "name": "Returning host"}).json()
+        guest = client.post(f"{path}/join", json={"name": "Returning guest"}).json()
+        assert client.post(f"{path}/bots", json=host).is_success
+        assert client.post(f"{path}/start", json=host).is_success
+        main.finish_game(main.games[room["gameId"]])
+        response = client.post(f"{path}/restart", json=guest)
+        assert response.is_success
+        lobby = response.json()
+        room_ids.append(lobby["gameId"])
+
+    with connect() as client:
+        assert client.get(path, headers=player_headers(host)).json()["nextGameId"] == lobby["gameId"]
+        restored = client.get(f'/games/{lobby["gameId"]}', headers=player_headers(host))
+        assert restored.is_success
+        assert restored.json()["status"] == "waiting"
+        assert restored.json()["settings"] == lobby["settings"]
+        assert restored.json()["adminPlayerId"] == host["playerId"]
+        assert [player["name"] for player in restored.json()["players"]] == [
+            player["name"] for player in lobby["players"]
+        ]
+        assert client.post(f"{path}/restart", json=guest).json()["gameId"] == lobby["gameId"]
+        assert client.post(f'/games/{lobby["gameId"]}/start', json=host).is_success
+
+
 @pytest.mark.parametrize("source", ["timeout", "bot"])
 def test_startup_resumes_saved_automatic_turn(saved_game_client, monkeypatch, source):
     import psycopg

@@ -227,7 +227,9 @@ def test_restart_assignments_are_private_and_new_match_has_one_of_each():
         response = client.post(f'/games/{game["gameId"]}/restart', json=credentials[0])
         assert response.status_code == 200
         assert_private_snapshot(response.json(), credentials[0]["playerId"])
-        for player in game["players"]:
+        new_game = main.games[response.json()["gameId"]]
+        assert new_game is not game
+        for player in new_game["players"]:
             assert sorted(assignments(player["pieces"]).values()) == ["connector", "scout"]
             assert all(not piece["placed"] for piece in player["pieces"])
 

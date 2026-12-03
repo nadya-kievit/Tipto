@@ -85,59 +85,74 @@ class PostgresGameStore:
 
     def create(self, game):
         with self._connection() as connection:
-            inserted = connection.execute(
-                """
-                insert into tipto.games (id, status, revision, admin_token_hash, state)
-                values (%s, 'waiting', %s, %s, %s)
-                on conflict (id) do nothing
-                returning id
-                """,
-                (game["gameId"], game["revision"], saved_token_digest(game, "adminToken"),
-                 self._game_state(game)),
-            )
-            return inserted.fetchone() is not None
+            return self._create(connection, game)
+
+    def _create(self, connection, game):
+        inserted = connection.execute(
+            """
+            insert into tipto.games (id, status, revision, admin_token_hash, state)
+            values (%s, 'waiting', %s, %s, %s)
+            on conflict (id) do nothing
+            returning id
+            """,
+            (game["gameId"], game["revision"], saved_token_digest(game, "adminToken"),
+             self._game_state(game)),
+        )
+        return inserted.fetchone() is not None
+
+    def create_rematch(self, previous, lobby, expected_revision):
+        # Commit the new lobby, its players, and the old room's redirect together.
+        with self._connection() as connection:
+            if not self._create(connection, lobby):
+                return False
+            self._save(connection, lobby, lobby["revision"])
+            self._save(connection, previous, expected_revision)
+            return True
 
     def save(self, game, expected_revision):
+        with self._connection() as connection:
+            self._save(connection, game, expected_revision)
+
+    def _save(self, connection, game, expected_revision):
         deadline = game["turnEndsAt"]
         turn_ends_at = datetime.fromtimestamp(deadline / 1000, UTC) if deadline is not None else None
-        with self._connection() as connection:
-            updated = connection.execute(
-                """
-                update tipto.games
-                set status = %s, revision = %s, turn_ends_at = %s, admin_token_hash = %s, state = %s
-                where id = %s and revision = %s
-                """,
-                (game["status"], game["revision"], turn_ends_at, saved_token_digest(game, "adminToken"),
-                 self._game_state(game), game["gameId"], expected_revision),
-            )
-            if updated.rowcount != 1:
-                raise GameWriteConflict
+        updated = connection.execute(
+            """
+            update tipto.games
+            set status = %s, revision = %s, turn_ends_at = %s, admin_token_hash = %s, state = %s
+            where id = %s and revision = %s
+            """,
+            (game["status"], game["revision"], turn_ends_at, saved_token_digest(game, "adminToken"),
+             self._game_state(game), game["gameId"], expected_revision),
+        )
+        if updated.rowcount != 1:
+            raise GameWriteConflict
 
-            # Each room has at most six seats. Replacing them also handles seat reordering.
-            connection.execute("delete from tipto.players where game_id = %s", (game["gameId"],))
-            with connection.cursor() as cursor:
-                cursor.executemany(
-                    """
-                    insert into tipto.players (
-                        game_id, player_id, seat_order, display_name, color, is_bot,
-                        player_token_hash, state
-                    )
-                    values (%s, %s, %s, %s, %s, %s, %s, %s)
-                    """,
-                    [
-                        (
-                            game["gameId"], player["id"], seat, player["name"], player["color"],
-                            player["isBot"], saved_token_digest(player, "token"),
-                            self._json({
-                                key: value for key, value in player.items()
-                                if key not in {
-                                    "id", "name", "color", "isBot", "token", "tokenHash", "connected",
-                                }
-                            }),
-                        )
-                        for seat, player in enumerate(game["players"])
-                    ],
+        # Each room has at most six seats. Replacing them also handles seat reordering.
+        connection.execute("delete from tipto.players where game_id = %s", (game["gameId"],))
+        with connection.cursor() as cursor:
+            cursor.executemany(
+                """
+                insert into tipto.players (
+                    game_id, player_id, seat_order, display_name, color, is_bot,
+                    player_token_hash, state
                 )
+                values (%s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                [
+                    (
+                        game["gameId"], player["id"], seat, player["name"], player["color"],
+                        player["isBot"], saved_token_digest(player, "token"),
+                        self._json({
+                            key: value for key, value in player.items()
+                            if key not in {
+                                "id", "name", "color", "isBot", "token", "tokenHash", "connected",
+                            }
+                        }),
+                    )
+                    for seat, player in enumerate(game["players"])
+                ],
+            )
 
     def delete(self, game_id, expected_revision):
         with self._connection() as connection:

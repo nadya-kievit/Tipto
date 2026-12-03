@@ -69,13 +69,15 @@ try {
   }))
   const game = { gameId: 'popover-test', status: 'playing', currentPlayerId: 'p0', revision: 1,
     turnNumber: 1, moveHistory: [], players,
-    settings: { players: Object.fromEntries(players.map(p => [p.settingsPlayerKey, {}])) },
+    settings: { boardLayout:'rooms', playerCount:6, moveTimeLimitSeconds:45, players: Object.fromEntries(players.map(p => [p.settingsPlayerKey, {}])) },
     board: Array.from({ length: 16 }, () => Array.from({ length: 19 }, () => ({ playable: true, occupied: false }))),
   }
   await page('Page.addScriptToEvaluateOnNewDocument', { source: `
     localStorage.setItem('tipto-player-popover-test',JSON.stringify({playerId:'p0',playerToken:'test'}));
     const game=${JSON.stringify(game)}, nativeFetch=fetch, NativeSocket=WebSocket;
     window.__gameFixture=game;
+    const rematch={...structuredClone(game),gameId:'rematch-test',lobbyMode:true,status:'waiting',adminPlayerId:'p0',currentPlayerId:null,turnNumber:0,moveHistory:[]};
+    window.__restartCount=0;
     window.__soundCount=0;
     window.__soundEvents=[];
     window.__musicStarts=0;
@@ -112,9 +114,14 @@ try {
     };
     window.fetch=(url,options)=>{
       if(String(url).endsWith('/quit')) window.__quitCount++;
+      if(String(url).endsWith('/restart')){
+        window.__restartCount++;
+        return Promise.resolve(new Response(JSON.stringify(rematch),{status:200,headers:{'Content-Type':'application/json'}}));
+      }
+      if(String(url).includes('/games/rematch-test'))return Promise.resolve(new Response(JSON.stringify(rematch),{status:200,headers:{'Content-Type':'application/json'}}));
       return String(url).includes('/games/popover-test')?Promise.resolve(new Response(JSON.stringify(game),{status:200,headers:{'Content-Type':'application/json'}})):nativeFetch(url,options);
     };
-    window.WebSocket=class {static OPEN=1;constructor(url,protocols){if(!String(url).includes('/games/popover-test/'))return new NativeSocket(url,protocols);this.readyState=1;window.__gameSocket=this}close(){this.readyState=3}send(){}};
+    window.WebSocket=class {static OPEN=1;constructor(url,protocols){if(!String(url).includes('/games/popover-test/')&&!String(url).includes('/games/rematch-test/'))return new NativeSocket(url,protocols);this.readyState=1;window.__gameSocket=this;setTimeout(()=>this.onopen?.(),0)}close(){this.readyState=3}send(){}};
   ` })
   await page('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false })
   await page('Page.navigate', { url: `${base}/game/popover-test` })
@@ -455,6 +462,37 @@ try {
   await clickSelector('.phoneGame .leaveBtn')
   assert.equal(await evaluate('window.__quitCount'), 1, 'The phone Leave button still works')
   assert.equal(await evaluate(`location.pathname`), '/')
+  await page('Emulation.setDeviceMetricsOverride', {width:1280,height:900,deviceScaleFactor:1,mobile:false})
+  await page('Emulation.setTouchEmulationEnabled', {enabled:false})
+  const openFinishedGame = async () => {
+    await page('Page.navigate', {url:`${base}/game/popover-test`})
+    for(let i=0;i<100;i++){
+      if(await evaluate(`!!document.querySelector('.pieceCardGrid')`))break
+      await wait(50)
+    }
+    await finishRound()
+    await wait(100)
+    await clickSelector('.modalCloseButton')
+  }
+  const expectRematchLobby = async () => {
+    for(let i=0;i<100;i++){
+      if(await evaluate(`!!document.querySelector('.lobbyOwnProfile input')`))break
+      await wait(50)
+    }
+    assert.equal(await evaluate('location.pathname'), '/lobby/rematch-test', 'New game opens a different room in the lobby')
+    assert.equal(await evaluate(`document.querySelector('.headerRoomCode strong').textContent.trim()`), 'rem atch-test')
+    assert.equal(await evaluate(`document.querySelector('.lobbyOwnProfile input').value`), 'Player 0', 'The player keeps their profile')
+    assert.deepEqual(await evaluate(`JSON.parse(localStorage.getItem('tipto-player-rematch-test'))`), {playerId:'p0',playerToken:'test'}, 'Credentials are transferred to the new room')
+    assert.equal(await evaluate(`document.querySelector('.lobbyBoardCards button.selected')?.textContent.includes('Rooms')`), true, 'The new lobby retains the board setting')
+  }
+  await openFinishedGame()
+  await clickSelector('.restartButton')
+  await expectRematchLobby()
+  assert.equal(await evaluate('window.__restartCount'), 1)
+  await openFinishedGame()
+  await evaluate(`localStorage.removeItem('tipto-player-rematch-test'); window.__gameFixture.revision++; window.__gameFixture.nextGameId='rematch-test'; window.__gameSocket.onmessage({data:JSON.stringify({type:'game_state',game:window.__gameFixture})})`)
+  await expectRematchLobby()
+  assert.equal(await evaluate('window.__restartCount'), 0, 'Other players follow the room redirect without creating another game')
   assert.deepEqual(errors, [], 'Browser runtime errors')
   console.log('Player pieces browser checks passed: placement, overlay, stable layout, filtering, sizing and dismissal')
 } finally {
