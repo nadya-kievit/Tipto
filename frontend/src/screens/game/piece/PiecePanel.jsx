@@ -1,4 +1,3 @@
-import clsx from 'clsx'
 import { X } from 'lucide-react'
 import { getPlayerColorHex } from '../../playerColors'
 import Piece from './Piece'

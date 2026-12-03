@@ -1,13 +1,18 @@
 import clsx from 'clsx'
+import { useRef } from 'react'
 import { Crown, X } from 'lucide-react'
 import { getPlayerColorHex } from '../playerColors'
+import WinConfetti from './WinConfetti'
 
-function WinnerModal({ isOpen, isTie, leaderboard, onClose, resultColor, winner }) {
+function WinnerModal({ isOpen, isTie, leaderboard, onClose, resultColor, winner, currentPlayerId }) {
+	const modalRef = useRef(null)
 	if (!isOpen) return null
 
 	return (
 		<div className="modalBackdrop">
+			<WinConfetti modalRef={modalRef} />
 			<div
+				ref={modalRef}
 				className="winnerModal"
 				role="dialog"
 				aria-modal="true"
@@ -21,7 +26,7 @@ function WinnerModal({ isOpen, isTie, leaderboard, onClose, resultColor, winner 
 				</div>
 
 				<div className="winnerTitle">
-					{isTie ? 'It\'s a tie!' : `${winner?.name} won!`}
+					{isTie ? 'It\'s a tie!' : winner && winner.id === currentPlayerId ? 'You Won!' : `${winner?.name} won!`}
 				</div>
 
 				<div className="leaderboardList">

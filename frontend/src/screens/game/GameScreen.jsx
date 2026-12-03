@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { gameSocketUrl, getGame, quitGame, restartGame } from '../../services/api'
-import { playSound, prepareSoundEffects } from '../../services/soundEffects'
+import { getAudioSettings, playSound, playSounds, prepareSoundEffects, scheduleTurnCountdown, setMuted } from '../../services/soundEffects'
 import Header from '../Header'
 import Board from './board/Board'
 import CursorPiece from './piece/CursorPiece'
@@ -113,6 +113,19 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 	useEffect(() => prepareSoundEffects(), [])
 
 	useEffect(() => {
+		const mute = event => {
+			if (event.key.toLowerCase() !== 'm' || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return
+			if (event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return
+			setMuted(!getAudioSettings().muted)
+		}
+		window.addEventListener('keydown', mute)
+		return () => window.removeEventListener('keydown', mute)
+	}, [])
+
+	const turnEndsAt = game?.status === 'playing' ? game.turnEndsAt : null
+	useEffect(() => scheduleTurnCountdown(turnEndsAt), [turnEndsAt])
+
+	useEffect(() => {
 		if (noticeMessage) playSound('notification')
 	}, [noticeMessage])
 
@@ -126,6 +139,10 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 			.filter(Boolean)
 	}, [game])
 	const winner = winners[0]
+	const winnerId = winner?.id
+	useEffect(() => {
+		if (isFinished && winnerId) playSounds(['confetti', 'victory'])
+	}, [isFinished, winnerId])
 	const isTie = winners.length > 1
 	const resultColor = getPlayerColorHex(winner?.color, PLAYER_COLOR_HEX.Yellow)
 	const leaderboard = game?.leaderboard || []
@@ -139,6 +156,11 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 		setSelectedPieceName(null)
 		clearHover()
 	}, [clearHover])
+
+	const putBackPiece = useCallback(() => {
+		if (selectedPiece) playSound('place-piece')
+		clearSelection()
+	}, [clearSelection, selectedPiece])
 
 	const receiveGame = useCallback(snapshot => {
 		const revision = snapshot.revision ?? 0
@@ -235,9 +257,10 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 
 			if (event.key === 'Escape') {
 				event.preventDefault()
-				clearSelection()
+				putBackPiece()
 				return
 			}
+			if (event.target.closest('[data-header-menu]')) return
 			if (!canMove) return
 
 			if (!['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown'].includes(event.key)) return
@@ -267,11 +290,12 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 		return () => {
 			window.removeEventListener('keydown', handleKeyDown)
 		}
-	}, [canMove, clearSelection, isPhoneGame, selectedPiece])
+	}, [canMove, putBackPiece, isPhoneGame, selectedPiece])
 
 	useEffect(() => {
 		if (isPhoneGame || !canMove || !selectedPiece) return
 		const handleWheel = event => {
+			if (event.target.closest('[data-header-menu]')) return
 			event.preventDefault()
 			if (!event.deltaY) return
 			const now = performance.now()
@@ -316,8 +340,10 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 		const handleOutsidePointerDown = event => {
 			if (event.button !== 0) return
 			if (event.target.closest('[data-game-board]')) return
+			if (event.target.closest('[data-header-menu]')) return
+			if (event.target.closest('.pieceCardGrid button:not(:disabled)')) return
 
-			clearSelection()
+			putBackPiece()
 		}
 
 		document.addEventListener('pointerdown', handleOutsidePointerDown, true)
@@ -325,15 +351,12 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 		return () => {
 			document.removeEventListener('pointerdown', handleOutsidePointerDown, true)
 		}
-	}, [clearSelection, isPhoneGame, selectedPiece])
+	}, [putBackPiece, isPhoneGame, selectedPiece])
 
 
 
 	const handleQuit = useCallback(async () => {
-		if (
-			isQuitting || !credentials ||
-			!window.confirm('Leave this game? A bot will take your place.')
-		) {
+		if (isQuitting || !credentials) {
 			return
 		}
 
@@ -380,7 +403,7 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 		if (piece.placed || !canMove || !isPlayable) return
 
 		if (selectedPieceName === piece.name) {
-			clearSelection()
+			putBackPiece()
 			return
 		}
 
@@ -390,6 +413,7 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 		})
 		lastWheelRef.current = -Infinity
 		setSelectedPieceName(piece.name)
+		playSound('pickup-piece')
 	}
 
 
@@ -507,7 +531,10 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 				pieces={pieces}
 				selectedPiece={phoneSelectedPiece}
 				selectedPieceName={phoneSelectedPiece?.name || null}
-				onStage={setSelectedPieceName}
+				onStage={name => {
+					if (name && name !== selectedPieceName) playSound('pickup-piece')
+					setSelectedPieceName(name)
+				}}
 				onRotate={handlePhoneRotate}
 				onFlip={handlePhoneFlip}
 				onPlace={submitPlacement}
@@ -520,6 +547,7 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 			<WinnerModal
 				isOpen={isFinished && !isWinnerModalClosed}
 				isTie={isTie}
+				currentPlayerId={credentials?.playerId}
 				leaderboard={leaderboard}
 				onClose={handleCloseWinnerModal}
 				resultColor={resultColor}
@@ -545,7 +573,7 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 			)}
 			
 			<Header
-				screem={'gamne'}
+				screen="game"
 				gameId={gameId}
 				leaveDisabled={isQuitting}
 				onCopyError={setLastMessage}
@@ -597,6 +625,7 @@ function GameScreen({ gameId, onLeaveGame, onNeedsColor, onRegisterLeave, isPhon
 			<WinnerModal
 				isOpen={isFinished && !isWinnerModalClosed}
 				isTie={isTie}
+				currentPlayerId={credentials?.playerId}
 				leaderboard={leaderboard}
 				onClose={handleCloseWinnerModal}
 				resultColor={resultColor}

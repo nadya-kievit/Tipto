@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Copy, Check } from 'lucide-react'
 import { copyText } from '../services/clipboard'
+import HeaderMenu from './HeaderMenu'
 import './header.css'
 
 export default function Header({ screen, gameId, onLeave, leaveDisabled = false, onCopyError, children }) {
@@ -55,14 +56,7 @@ export default function Header({ screen, gameId, onLeave, leaveDisabled = false,
 					</div>
 				)}
 
-				<button 
-					type="button" 
-					className="headerLeave" 
-					onClick={onLeave} 
-					disabled={leaveDisabled}
-				>
-					Leave room
-				</button>
+				<HeaderMenu screen={screen} onLeave={onLeave} leaveDisabled={leaveDisabled} />
 			</div>
 		</header>
 	)

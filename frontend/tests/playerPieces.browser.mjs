@@ -1,7 +1,7 @@
 // Start Vite, then: node tests/playerPieces.browser.mjs [base URL] [Chrome path]
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -77,15 +77,43 @@ try {
     const game=${JSON.stringify(game)}, nativeFetch=fetch, NativeSocket=WebSocket;
     window.__gameFixture=game;
     window.__soundCount=0;
-    const nativePlay=HTMLMediaElement.prototype.play;
     window.__soundEvents=[];
-    HTMLMediaElement.prototype.play=function(){
-      return nativePlay.call(this).then(()=>{
-        window.__soundCount++;
-        window.__soundEvents.push({src:this.src,muted:this.muted,volume:this.volume,duration:this.duration});
-      });
+    window.__musicStarts=0;
+    window.__quitCount=0;
+    window.__confettiFrames=new Set();
+    window.__confettiDraws=0;
+    window.__confettiBottomDraws=0;
+    window.__confettiOpaque=true;
+    const nativeFrame=requestAnimationFrame, nativeCancel=cancelAnimationFrame, nativeFill=CanvasRenderingContext2D.prototype.fillRect;
+    window.requestAnimationFrame=callback=>{
+      if(callback.name!=='draw') return nativeFrame(callback);
+      const id=nativeFrame(time=>{window.__confettiFrames.delete(id);callback(time)});
+      window.__confettiFrames.add(id);return id;
     };
-    window.fetch=(url,options)=>String(url).includes('/games/popover-test')?Promise.resolve(new Response(JSON.stringify(game),{status:200,headers:{'Content-Type':'application/json'}})):nativeFetch(url,options);
+    window.cancelAnimationFrame=id=>{window.__confettiFrames.delete(id);nativeCancel(id)};
+    CanvasRenderingContext2D.prototype.fillRect=function(...args){
+      if(this.canvas.classList.contains('winConfetti')){
+        window.__confettiDraws++;
+        window.__confettiOpaque=window.__confettiOpaque&&this.globalAlpha===1;
+        if(this.getTransform().f>this.canvas.height-60*devicePixelRatio)window.__confettiBottomDraws++;
+      }
+      return nativeFill.apply(this,args);
+    };
+    const soundUrls=new WeakMap(), nativeArrayBuffer=Response.prototype.arrayBuffer, nativeDecode=BaseAudioContext.prototype.decodeAudioData, nativeStart=AudioBufferSourceNode.prototype.start;
+    Response.prototype.arrayBuffer=function(){return nativeArrayBuffer.call(this).then(data=>{soundUrls.set(data,this.url);return data})};
+    BaseAudioContext.prototype.decodeAudioData=function(data,...rest){const url=soundUrls.get(data);return nativeDecode.call(this,data,...rest).then(buffer=>{if(url)soundUrls.set(buffer,url);return buffer})};
+    AudioBufferSourceNode.prototype.start=function(...args){
+      if(this.loop&&soundUrls.get(this.buffer)?.endsWith('/sounds/background.mp3')) window.__musicStarts++;
+      if(!this.loop&&soundUrls.has(this.buffer)){
+        window.__soundCount++;
+        window.__soundEvents.push({src:soundUrls.get(this.buffer),state:this.context.state,duration:this.buffer.duration,sampleRate:this.buffer.sampleRate,startAt:args[0]});
+      }
+      return nativeStart.apply(this,args);
+    };
+    window.fetch=(url,options)=>{
+      if(String(url).endsWith('/quit')) window.__quitCount++;
+      return String(url).includes('/games/popover-test')?Promise.resolve(new Response(JSON.stringify(game),{status:200,headers:{'Content-Type':'application/json'}})):nativeFetch(url,options);
+    };
     window.WebSocket=class {static OPEN=1;constructor(url,protocols){if(!String(url).includes('/games/popover-test/'))return new NativeSocket(url,protocols);this.readyState=1;window.__gameSocket=this}close(){this.readyState=3}send(){}};
   ` })
   await page('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false })
@@ -209,7 +237,28 @@ try {
     await wait(100)
     assert.equal(await soundCount(), before + count, label)
   }
-  await expectSound(() => evaluate(`document.querySelector('.pieceCardGrid button').click()`), 'Selecting stays silent', 0)
+  const clickPiece = async (index = 0) => {
+    const point = await evaluate(`(() => {
+      const r = document.querySelectorAll('.pieceCardGrid button')[${index}].getBoundingClientRect();
+      return {x:r.left+r.width/2,y:r.top+r.height/2};
+    })()`)
+    await page('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
+    await page('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
+  }
+  const clickFirstPiece = () => clickPiece(0)
+  const lastSound = () => evaluate(`new URL(window.__soundEvents.at(-1).src).pathname`)
+  await expectSound(clickFirstPiece, 'Selecting plays the pickup sound')
+  await expectSound(clickFirstPiece, 'Returning the selected piece plays the placement sound once')
+  assert.equal(await lastSound(), '/sounds/place-piece.mp3')
+  assert.equal(await evaluate(`document.querySelector('.pieceCardGrid [aria-pressed="true"]') !== null`), false)
+  assert.equal(await evaluate(`document.querySelector('[data-held-piece]') !== null`), false)
+  await expectSound(clickFirstPiece, 'The piece can be selected again')
+  await expectSound(() => clickPiece(1), 'Switching directly to another piece plays only pickup')
+  assert.equal(await lastSound(), '/sounds/pickup-piece.mp3')
+  assert.equal(await evaluate(`document.querySelectorAll('.pieceCardGrid button')[1].getAttribute('aria-pressed')`), 'true')
+  await expectSound(() => page('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }), 'Escape returns the piece with one placement sound')
+  assert.equal(await lastSound(), '/sounds/place-piece.mp3')
+  await expectSound(clickFirstPiece, 'Pickup after returning a piece plays once')
   await expectSound(() => page('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 }), 'Rotating stays silent', 0)
   await expectSound(() => page('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 }), 'Flipping stays silent', 0)
   const placedPiece = await evaluate(`document.querySelector('.pieceCardGrid [aria-pressed="true"]').dataset.pieceName`)
@@ -246,8 +295,166 @@ try {
   await wait(100)
   assert.equal(await soundCount(), beforeRepeat, 'Repeated snapshots do not replay placement or turn sounds')
   const soundEvents = await evaluate('window.__soundEvents')
-  assert.deepEqual(soundEvents.map(event => new URL(event.src).pathname), ['/sounds/place-piece.mp3', '/sounds/place-piece.mp3', '/sounds/notification.mp3'])
-  assert.ok(soundEvents.every(event => !event.muted && event.volume === 1 && event.duration > 0), 'Native audio playback succeeds unmuted at full volume')
+  assert.deepEqual(soundEvents.slice(-3).map(event => new URL(event.src).pathname), ['/sounds/place-piece.mp3', '/sounds/place-piece.mp3', '/sounds/notification.mp3'])
+  assert.ok(soundEvents.every(event => event.state === 'running' && event.duration > 0.1), 'Web Audio plays the decoded effects on a running context')
+  assert.equal(await evaluate('window.__musicStarts'), 1, 'Background music starts once and keeps looping')
+  await evaluate(`(() => {
+    const game=window.__gameFixture;
+    game.revision++; game.turnEndsAt=Date.now()+4500;
+    game.settings.moveTimeLimitSeconds=30;
+    window.__gameSocket.onmessage({data:JSON.stringify({type:'game_state',game})});
+  })()`)
+  const beforeCountdown = await soundCount()
+  await wait(800)
+  assert.equal(await soundCount(), beforeCountdown + 1, 'The countdown clip starts in the last four seconds')
+  assert.equal(await evaluate('new URL(window.__soundEvents.at(-1).src).pathname'), '/sounds/timer-countdown.mp3')
+  await evaluate(`(() => {
+    const game=window.__gameFixture;
+    game.revision++; game.turnEndsAt=Date.now()+30000;
+    window.__gameSocket.onmessage({data:JSON.stringify({type:'game_state',game})});
+  })()`)
+  await wait(300)
+  assert.equal(await soundCount(), beforeCountdown + 1, 'A new turn does not replay the countdown early')
+  const clickSelector = async selector => {
+    const point = await evaluate(`(() => { const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:r.left+r.width/2,y:r.top+r.height/2}; })()`)
+    await page('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
+    await page('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
+    await wait(50)
+  }
+  await clickSelector('.pieceCardGrid button')
+  await clickSelector('.headerMenuToggle')
+  assert.equal(await evaluate(`document.querySelector('.headerMenuPanel').matches(':popover-open')`), true)
+  assert.equal(await evaluate(`!!document.querySelector('[data-held-piece]')`), true, 'Opening Menu preserves the held piece')
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.headerMenuToggle')).backgroundImage`), 'none', 'Global button gradients do not leak into the menu')
+  assert.equal(await evaluate(`(() => {
+    const panel=document.querySelector('.headerMenuPanel'), r=panel.getBoundingClientRect();
+    return Math.abs(r.width-330)<1 && panel.contains(document.elementFromPoint(r.left+20,r.top+20));
+  })()`), true, 'The 330px menu sits above the held piece and board')
+  await page('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  assert.equal(await evaluate(`!!document.querySelector('.headerMenuPanel')`), false)
+  assert.equal(await evaluate(`!!document.querySelector('[data-held-piece]')`), true, 'Escape closes only the menu')
+  await page('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  assert.equal(await evaluate(`!!document.querySelector('[data-held-piece]')`), false, 'Escape puts the piece back once the menu is closed')
+  await clickSelector('.headerMenuToggle')
+  const beforePreview = await soundCount()
+  await evaluate(`(() => {
+    const input=document.querySelector('#header-audio-effects');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'42');
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`)
+  assert.equal(await soundCount(), beforePreview, 'Dragging the slider does not preview on every input')
+  assert.equal(await evaluate(`document.querySelector('output[for="header-audio-effects"]').value`), '42')
+  await evaluate(`document.querySelector('#header-audio-effects').dispatchEvent(new Event('change',{bubbles:true}))`)
+  await wait(100)
+  assert.equal(await soundCount(), beforePreview+1, 'Committing the slider plays one preview')
+  await clickSelector('[aria-label="Mute sound effects"]')
+  assert.equal(await evaluate(`document.querySelector('#header-audio-effects').value`), '0')
+  await clickSelector('[aria-label="Unmute sound effects"]')
+  assert.equal(await evaluate(`document.querySelector('#header-audio-effects').value`), '42', 'Channel unmute restores the previous level')
+  await evaluate(`document.querySelector('#header-audio-effects').focus()`)
+  await page('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'm', code: 'KeyM', windowsVirtualKeyCode: 77 })
+  assert.equal(await evaluate(`JSON.parse(localStorage.getItem('tipto-audio')).muted`), false, 'M is ignored while an input is focused')
+  await clickSelector('.headerMute')
+  assert.equal(await evaluate(`document.querySelector('.headerMute').getAttribute('aria-label')`), 'Unmute all')
+  assert.deepEqual(await evaluate(`JSON.parse(localStorage.getItem('tipto-audio'))`), {music:60,effects:42,muted:true})
+  await clickSelector('.headerMenuPanel > .headerLeave')
+  assert.equal(await evaluate(`document.querySelector('.headerLeaveConfirmation p').textContent`), 'Leave the game? A bot will take your place.')
+  await clickSelector('.headerStay')
+  assert.equal(await evaluate(`!!document.querySelector('.headerLeaveConfirmation')`), false, 'Stay cancels the inline confirmation')
+  assert.equal(await evaluate('window.__quitCount'), 0, 'Stay does not send a quit request')
+  await clickSelector('.headerMenuToggle')
+  assert.equal(await evaluate(`!!document.querySelector('.headerMenuPanel')`), false, 'Menu toggles closed')
+  await clickSelector('.headerMenuToggle')
+  await clickSelector('.headerLogo')
+  assert.equal(await evaluate(`!!document.querySelector('.headerMenuPanel')`), false, 'Outside clicks close Menu')
+  await page('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'm', code: 'KeyM', windowsVirtualKeyCode: 77 })
+  assert.equal(await evaluate(`JSON.parse(localStorage.getItem('tipto-audio')).muted`), false, 'M toggles global mute')
+  await expectSound(() => evaluate(`(() => {
+    const game=window.__gameFixture;
+    game.revision++; game.status='finished'; game.winnerId='p1'; game.winnerIds=['p1'];
+    window.__gameSocket.onmessage({data:JSON.stringify({type:'game_state',game})});
+  })()`), 'A player winning plays both celebration sounds', 2)
+  const celebration = await evaluate('window.__soundEvents.slice(-2)')
+  assert.deepEqual(celebration.map(event => new URL(event.src).pathname), ['/sounds/confetti.mp3','/sounds/victory.mp3'])
+  assert.equal(celebration[0].startAt, celebration[1].startAt, 'The celebration sounds start together')
+  assert.equal(await evaluate(`(() => {
+    const canvas=document.querySelector('.winConfetti'), modal=document.querySelector('.winnerModal');
+    const rect=canvas.getBoundingClientRect(), style=getComputedStyle(canvas), m=modal.getBoundingClientRect();
+    return canvas.nextElementSibling===modal && canvas.width===Math.round(rect.width*devicePixelRatio) &&
+      canvas.height===Math.round(rect.height*devicePixelRatio) && style.pointerEvents==='none' &&
+      getComputedStyle(modal).zIndex==='1' && modal.contains(document.elementFromPoint(m.left+m.width/2,m.top+m.height/2));
+  })()`), true, 'DPR-scaled confetti canvas sits behind the modal and does not intercept input')
+  assert.ok(await evaluate('window.__confettiDraws>0'), 'The burst draws colored confetti')
+  if (process.env.TIPTO_CONFETTI_SCREENSHOT) {
+    const shot = await page('Page.captureScreenshot', { format: 'png' })
+    await writeFile(process.env.TIPTO_CONFETTI_SCREENSHOT, Buffer.from(shot.data, 'base64'))
+  }
+  await expectSound(() => evaluate(`window.__gameSocket.onmessage({data:JSON.stringify({type:'game_state',game:window.__gameFixture})})`), 'Repeated winning snapshots do not replay the celebration', 0)
+  await clickSelector('.modalCloseButton')
+  assert.equal(await evaluate(`document.querySelector('.winConfetti')===null && window.__confettiFrames.size===0`), true, 'Closing mid-burst removes the canvas and cancels its loop')
+  const startRound = () => evaluate(`(() => {
+    const game=window.__gameFixture;
+    game.revision++; game.turnNumber++; game.status='playing'; game.winnerIds=[]; game.winnerId=null;
+    window.__gameSocket.onmessage({data:JSON.stringify({type:'game_state',game})});
+  })()`)
+  const finishRound = (tie = false) => evaluate(`(() => {
+    const game=window.__gameFixture;
+    game.revision++; game.status='finished'; game.winnerIds=${tie ? "['p0','p1']" : "['p0']"}; game.winnerId='p0';
+    window.__gameSocket.onmessage({data:JSON.stringify({type:'game_state',game})});
+  })()`)
+  await startRound()
+  await finishRound(true)
+  await wait(100)
+  assert.equal(await evaluate(`document.querySelector('.winnerTitle').textContent`), "It's a tie!")
+  assert.equal(await evaluate(`!!document.querySelector('.winConfetti')`), true, 'Ties also celebrate')
+  // The shower tapers until 7000ms; keep waiting for the slowest remaining pieces to fall offscreen.
+  for (let i=0; i<200; i++) {
+    if (await evaluate('window.__confettiFrames.size===0')) break
+    await wait(100)
+  }
+  assert.equal(await evaluate('window.__confettiFrames.size'), 0, 'Confetti stops requesting frames after all particles expire')
+  assert.ok(await evaluate('window.__confettiBottomDraws>0'), 'Confetti drifts all the way to the bottom of the viewport')
+  assert.equal(await evaluate('window.__confettiOpaque'), true, 'Confetti stays opaque instead of fading at a common height')
+  const completedDraws = await evaluate('window.__confettiDraws')
+  await evaluate(`window.__gameSocket.onmessage({data:JSON.stringify({type:'game_state',game:window.__gameFixture})})`)
+  await wait(100)
+  assert.equal(await evaluate('window.__confettiDraws'), completedDraws, 'Leaderboard updates do not restart confetti')
+  await clickSelector('.modalCloseButton')
+  await page('Emulation.setEmulatedMedia', { features: [{ name:'prefers-reduced-motion', value:'reduce' }] })
+  await startRound()
+  await finishRound()
+  await wait(100)
+  assert.equal(await evaluate(`document.querySelector('.winnerTitle').textContent`), 'You Won!')
+  assert.equal(await evaluate(`document.querySelector('.winConfetti')===null && document.querySelector('.winnerModal').getAnimations().length===0`), true, 'Reduced motion skips both confetti and the modal pop')
+  await clickSelector('.modalCloseButton')
+  await page('Emulation.setEmulatedMedia', { features: [] })
+  await clickSelector('.headerMenuToggle')
+  await clickSelector('.headerMenuPanel > .headerLeave')
+  await clickSelector('.headerConfirmLeave')
+  assert.equal(await evaluate('window.__quitCount'), 1, 'Confirming Leave sends exactly one quit request')
+  assert.equal(await evaluate(`location.pathname`), '/', 'Leaving returns home')
+  assert.equal(await evaluate(`!!document.querySelector('.headerMenuPanel')`), false)
+
+  await page('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true })
+  await page('Emulation.setTouchEmulationEnabled', { enabled: true })
+  await page('Page.navigate', { url: `${base}/game/popover-test` })
+  for (let i=0; i<100; i++) {
+    if (await evaluate(`!!document.querySelector('.phoneGame .more')`)) break
+    await wait(50)
+  }
+  assert.equal(await evaluate(`!!document.querySelector('.phoneGame')`), true, 'The phone game still renders at 375px')
+  await finishRound()
+  await wait(100)
+  assert.equal(await evaluate(`(() => {
+    const canvas=document.querySelector('.winConfetti'), modal=document.querySelector('.winnerModal');
+    return canvas.getBoundingClientRect().width===375 && canvas.nextElementSibling===modal && window.__confettiDraws>0;
+  })()`), true, 'The phone backdrop displays confetti behind the modal at 375px')
+  await clickSelector('.modalCloseButton')
+  await clickSelector('.phoneGame .more')
+  assert.equal(await evaluate(`!!document.querySelector('.phoneGame .leaveBtn')`), true, 'The existing phone menu still exposes Leave room')
+  await clickSelector('.phoneGame .leaveBtn')
+  assert.equal(await evaluate('window.__quitCount'), 1, 'The phone Leave button still works')
+  assert.equal(await evaluate(`location.pathname`), '/')
   assert.deepEqual(errors, [], 'Browser runtime errors')
   console.log('Player pieces browser checks passed: placement, overlay, stable layout, filtering, sizing and dismissal')
 } finally {

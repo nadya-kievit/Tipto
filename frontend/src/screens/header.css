@@ -167,6 +167,155 @@
 	background: color-mix(in srgb, var(--leave-text) 8%, transparent);
 }
 
+.headerMenuActions {
+	display: flex;
+	align-items: center;
+	gap: 11px;
+}
+
+.appHeader.appHeader .headerMute,
+.appHeader.appHeader .headerMenuToggle {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	height: 39px;
+	padding: 0 13px;
+	border: 1px solid var(--border-strong);
+	border-radius: 4px;
+	background: var(--surface-raised);
+	font-weight: 600;
+	transition: background 140ms;
+}
+
+.appHeader.appHeader .headerMute {
+	width: 39px;
+	padding: 0;
+}
+
+.appHeader.appHeader .headerMute:hover,
+.appHeader.appHeader .headerMenuToggle:hover {
+	background: color-mix(in srgb, var(--surface-raised) 82%, white);
+}
+
+.appHeader.appHeader .headerMenuActions svg {
+	width: 18px;
+	height: 18px;
+	stroke-width: 1.5;
+	flex: none;
+}
+
+/* The native popover's top layer sits above the board and the portalled held piece. */
+.appHeader.appHeader .headerMenuPanel {
+	position: fixed;
+	inset: auto;
+	z-index: 1001;
+	width: 330px;
+	max-width: calc(100vw - 24px);
+	max-height: calc(100dvh - 150px);
+	overflow-y: auto;
+	box-sizing: border-box;
+	margin: 0;
+	padding: 20px;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background: var(--surface);
+	color: var(--text);
+	font: 13px/1.4 'DM Sans', sans-serif;
+	box-shadow: none;
+}
+
+.appHeader.appHeader .headerMenuPanel h3 {
+	margin: 0 0 4px;
+	color: var(--muted);
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 1.2px;
+	text-transform: uppercase;
+}
+
+.headerAudioRow {
+	display: grid;
+	grid-template-columns: 22px 88px minmax(0, 1fr) 25px;
+	align-items: center;
+	gap: 7px;
+	padding: 11px 0;
+	font-size: 13px;
+}
+
+.headerAudioRow + .headerAudioRow {
+	border-top: 1px solid var(--border);
+}
+
+.appHeader.appHeader .headerChannelMute {
+	display: grid;
+	place-items: center;
+	width: 22px;
+	height: 28px;
+	padding: 0;
+	border: 0;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--muted);
+}
+
+.appHeader.appHeader .headerChannelMute:hover {
+	background: transparent;
+	color: var(--text);
+}
+
+.appHeader.appHeader .headerAudioRow input[type="range"] {
+	width: 100%;
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	accent-color: var(--accent);
+	cursor: pointer;
+}
+
+.headerAudioRow input:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 3px;
+}
+
+.headerAudioRow output {
+	color: var(--text-soft);
+	font: 12px 'JetBrains Mono', monospace;
+	text-align: right;
+}
+
+.appHeader.appHeader .headerMenuPanel > .headerLeave {
+	width: 100%;
+	margin-top: 13px;
+}
+
+.headerLeaveConfirmation {
+	margin-top: 13px;
+}
+
+.headerLeaveConfirmation p {
+	margin: 0 0 12px;
+}
+
+.headerLeaveChoices {
+	display: flex;
+	gap: 8px;
+}
+
+.appHeader.appHeader .headerLeaveChoices button {
+	flex: 1;
+	width: auto;
+	border-radius: 4px;
+}
+
+.appHeader.appHeader .headerConfirmLeave {
+	background: color-mix(in srgb, var(--leave-text) 8%, transparent);
+}
+
+.appHeader.appHeader .headerMenuPanel button:disabled {
+	opacity: 0.5;
+}
+
 @media (max-width: 1400px) {
 	.gamePage .appHeader {
 		grid-template-columns: auto minmax(0, 1fr);
@@ -186,6 +335,10 @@
 	}
 
 	.headerActions {
+		gap: 8px;
+	}
+
+	.headerMenuActions {
 		gap: 8px;
 	}
 

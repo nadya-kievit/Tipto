@@ -186,6 +186,28 @@ try {
 
   await open('/lobby/123456')
   assert.equal(await evaluate(`lobbyFixture.requests.filter(r=>r.method==='GET'&&r.path==='/games/123456').length`), 1, 'Reload restores saved session')
+  await evaluate(`document.querySelector('.headerMenuToggle').click()`)
+  await until(`!!document.querySelector('.headerMenuPanel:popover-open')`)
+  assert.equal(await evaluate(`document.querySelector('.headerInvite').nextElementSibling.className`), 'headerMenuActions', 'Room code and Copy stay before Mute and Menu')
+  await evaluate(`(() => {
+    const input=document.querySelector('#header-audio-music');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'33');
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`)
+  assert.equal(await evaluate(`document.querySelector('output[for="header-audio-music"]').value`), '33')
+  await evaluate(`document.querySelector('.headerMute').click()`)
+  await open('/lobby/123456')
+  assert.equal(await evaluate(`document.querySelector('.headerMute').getAttribute('aria-label')`), 'Unmute all', 'Global mute survives reload')
+  await evaluate(`document.querySelector('.headerMenuToggle').click()`)
+  await until(`!!document.querySelector('.headerMenuPanel:popover-open')`)
+  assert.equal(await evaluate(`document.querySelector('#header-audio-music').value`), '33', 'Channel volume survives reload')
+  await command('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: false })
+  await wait(100)
+  assert.equal(await evaluate(`(() => {
+    const r=document.querySelector('.headerMenuPanel').getBoundingClientRect();
+    return r.left>=0 && r.right<=375 && r.width===330;
+  })()`), true, 'The lobby dropdown fits a 375px viewport')
+  await command('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false })
   await evaluate(`localStorage.clear()`)
   await open('/lobby/123456')
   assert.equal(await evaluate(`lobbyFixture.requests.filter(r=>r.path.endsWith('/join')).length`), 1, 'Direct link joins without an existing session')
@@ -211,6 +233,8 @@ try {
     await until(`!!document.querySelector('.lobbyError')`)
     assert.equal(await evaluate(`document.querySelector('.lobbyError').textContent.trim()`), message)
     assert.equal(await evaluate(`lobbyFixture.requests.some(r=>r.path.endsWith('/join'))`), false)
+    await evaluate(`document.querySelector('.headerMenuToggle').click()`)
+    await until(`!!document.querySelector('.headerLeave')`)
     await evaluate(`document.querySelector('.headerLeave').click()`)
     await until(`!!document.querySelector('.homeCreateButton')`)
   }
