@@ -102,6 +102,67 @@ def test_special_placement_rules(ability, position, allowed):
     assert result["valid"] == (ability in allowed)
 
 
+@pytest.mark.parametrize("ability", [None, "scout", "connector"])
+@pytest.mark.parametrize("position", [(2, 3), (4, 3), (3, 2), (3, 4)])
+def test_placed_connector_accepts_future_edge_connections(ability, position):
+    board = Board(get_board_config("square", 2))
+    board.place_piece([{"row": 3, "col": 3}], player="p1", piece_id="p1-bridge")
+    row, col = position
+    assert validate_move(
+        board.grid, [{"row": row, "col": col}], False, "p1",
+        ability=ability, connector_piece_ids={"p1-bridge"},
+    )["valid"]
+
+
+def test_connector_exception_does_not_spread_or_allow_other_own_edges():
+    board = Board(get_board_config("square", 2))
+    board.place_piece([{"row": 3, "col": 3}], player="p1", piece_id="p1-bridge")
+    board.place_piece([{"row": 3, "col": 4}], player="p1", piece_id="p1-regular")
+    for cells in [
+        [{"row": 3, "col": 5}],
+        [{"row": 4, "col": 3}, {"row": 4, "col": 4}],
+    ]:
+        assert not validate_move(
+            board.grid, cells, False, "p1", connector_piece_ids={"p1-bridge"},
+        )["valid"]
+    assert not validate_move(
+        board.grid, [{"row": 3, "col": 2}], False, "p2",
+        connector_piece_ids={"p1-bridge"},
+    )["valid"]
+
+
+def test_regular_piece_moves_and_automatic_search_use_placed_connector():
+    with TestClient(main.app) as client:
+        game, credentials = create_game(client)
+        player = game["players"][0]
+        for piece in player["pieces"]:
+            piece["placed"] = piece["name"] != "I1"
+            piece.pop("ability", None)
+        connector = next(piece for piece in player["pieces"] if piece["name"] == "I2")
+        connector["ability"] = "connector"
+        for row in game["board"].grid:
+            for cell in row:
+                cell.update(occupied=True, player="blocked")
+        game["board"].place_piece(
+            [{"row": 3, "col": 3}, {"row": 3, "col": 4}],
+            player=player["id"], piece_id=f'{player["id"]}-I2',
+        )
+        destination = {"row": 4, "col": 3}
+        game["board"].grid[4][3].update(occupied=False, player=None)
+        endpoint = f'/games/{game["gameId"]}/validate-move'
+        move = {"pieceName": "I1", "cells": [destination]}
+        assert client.post(endpoint, json={**credentials[0], **move}).json()["valid"]
+        assert main.can_player_move(game, player)
+        assert main.choose_automatic_move(game, player) == move
+        main.apply_move(game, player, "I1", [destination])
+        # A later move can still use a different edge of the same connector.
+        game["board"].grid[2][3].update(occupied=False, player=None)
+        assert validate_move(
+            game["board"].grid, [{"row": 2, "col": 3}], False, player["id"],
+            connector_piece_ids=main.placed_connector_ids(player),
+        )["valid"]
+
+
 def test_connector_can_touch_multiple_own_pieces():
     board = Board(get_board_config("square", 2))
     board.place_piece([{"row": 3, "col": 3}], player="p1", piece_id="one")

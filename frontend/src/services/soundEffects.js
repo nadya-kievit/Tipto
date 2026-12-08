@@ -15,8 +15,7 @@ let background = null
 let musicGain = null
 let effectsGain = null
 let masterGain = null
-let gameAudioActive = false
-let previewCount = 0
+let activeMusic = null
 
 const AUDIO_STORAGE_KEY = 'tipto-audio'
 const DEFAULT_SETTINGS = { music: 60, effects: 80, muted: false }
@@ -87,7 +86,6 @@ function initializeAudio() {
 
 function releaseAudio() {
 	const audioContext = context
-	previewCount = 0
 	context = null
 	buffers = new Map()
 	loading = null
@@ -110,17 +108,23 @@ async function loadBuffer(audioContext, name) {
 	const buffer = await audioContext.decodeAudioData(await response.arrayBuffer())
 	if (audioContext === context) {
 		buffers.set(name, buffer)
-		if (name === 'background') startBackground()
+		if (name === activeMusic) startBackground()
 	}
 }
 
 function startBackground() {
-	if (!gameAudioActive || background || context?.state !== 'running' || !buffers.has('background')) return
+	if (!activeMusic || background || context?.state !== 'running' || !buffers.has(activeMusic)) return
 	background = context.createBufferSource()
-	background.buffer = buffers.get('background')
+	background.buffer = buffers.get(activeMusic)
 	background.loop = true
 	background.connect(musicGain)
 	background.start()
+}
+
+export function stopBackgroundMusic() {
+	activeMusic = null
+	background?.stop()
+	background = null
 }
 
 function loadSounds() {
@@ -165,7 +169,7 @@ function unlock() {
 	startKeepAlive()
 }
 
-export async function playSounds(names) {
+export async function playSounds(names, intervalSeconds = 0) {
 	const validNames = names.filter(name => SOUND_NAMES.includes(name))
 	if (!validNames.length || !context) return []
 	try {
@@ -178,7 +182,7 @@ export async function playSounds(names) {
 		if (validNames.some(name => !buffers.has(name))) await loadSounds()
 		if (audioContext !== context) return []
 		const sources = validNames.flatMap(name => {
-			if (name === 'background') return background ? [background] : []
+			if (name === 'background') return name === activeMusic && background ? [background] : []
 			const buffer = buffers.get(name)
 			if (!buffer) return []
 			const source = audioContext.createBufferSource()
@@ -187,8 +191,8 @@ export async function playSounds(names) {
 			return [source]
 		})
 		const startAt = audioContext.currentTime
-		for (const source of sources) {
-			if (source !== background) source.start(startAt)
+		for (const [index, source] of sources.entries()) {
+			if (source !== background) source.start(startAt + index * intervalSeconds)
 		}
 		return sources
 	} catch (error) {
@@ -202,22 +206,11 @@ export async function playSound(name) {
 	return sources[0]
 }
 
-// The lobby can preview an effect without starting background music or retaining an audio device.
+// Volume previews only play while a game has initialized audio.
 export async function previewSoundEffects() {
 	const { muted, effects } = getAudioSettings()
-	if (muted || effects === 0) return
-	initializeAudio()
-	const audioContext = context
-	if (!audioContext) return
-	previewCount++
-	const finish = () => {
-		if (context !== audioContext) return
-		previewCount--
-		if (previewCount === 0 && !gameAudioActive && context === audioContext) releaseAudio()
-	}
-	const source = await playSound('place-piece')
-	if (source) source.onended = finish
-	else finish()
+	if (!context || muted || effects === 0) return
+	await playSound('place-piece')
 }
 
 // One clip per turn, cancelled immediately if the turn changes or the game ends.
@@ -243,14 +236,14 @@ export function scheduleTurnCountdown(endsAt) {
 }
 
 export function prepareSoundEffects() {
-	gameAudioActive = true
+	activeMusic = 'background'
 	initializeAudio()
-	if (!context) return () => { gameAudioActive = false }
-	startBackground()
+	if (!context) return () => { activeMusic = null }
+	unlock()
 	for (const event of UNLOCK_EVENTS) globalThis.addEventListener?.(event, unlock, { capture: true, passive: true })
 	return () => {
 		for (const event of UNLOCK_EVENTS) globalThis.removeEventListener?.(event, unlock, { capture: true })
-		gameAudioActive = false
+		activeMusic = null
 		releaseAudio()
 	}
 }

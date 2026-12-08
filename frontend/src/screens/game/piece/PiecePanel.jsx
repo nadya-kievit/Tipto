@@ -5,11 +5,11 @@ import Piece from './Piece'
 const ABILITY_INSTRUCTIONS = {
 	scout: {
 		title: 'Scout',
-		message: 'Place it without a corner connection, but never along an edge of your own pieces.',
+		message: 'Place it without a corner connection. It can share edges with your connector, but not your other pieces.',
 	},
 	connector: {
 		title: 'Connector',
-		message: 'It must touch one of your pieces along an edge or at a corner.',
+		message: 'Touch one of your pieces along an edge or at a corner. Once placed, your later pieces can connect along its edges.',
 	},
 }
 
@@ -46,7 +46,7 @@ function PiecePanel({canMove, onPieceClick, pieces, playablePieceNames, player, 
 	} else {
 		instruction = {
 			title: 'Your turn',
-			message: 'Pick a piece and place it so it touches one of your pieces at a corner.',
+			message: 'Touch one of your pieces at a corner, or connect along an edge of your placed connector.',
 		}
 	}
 

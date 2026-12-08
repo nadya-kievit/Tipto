@@ -579,7 +579,16 @@ def validate_player_move(game, player, move):
         first_corner=(start_position["row"], start_position["col"]),
         reserved_positions=reserved_positions,
         ability=piece.get("ability"),
+        connector_piece_ids=placed_connector_ids(player),
     )
+
+
+def placed_connector_ids(player):
+    return {
+        f'{player["id"]}-{piece["name"]}'
+        for piece in player["pieces"]
+        if piece["placed"] and piece.get("ability") == "connector"
+    }
 
 
 def normalize_cells(cells):
@@ -632,6 +641,7 @@ def player_block_count(player):
 
 
 def valid_placements_for_piece(game, player, piece):
+    connector_piece_ids = placed_connector_ids(player)
     is_first_move = not any(piece["placed"] for piece in player["pieces"])
     start_position = player["startPosition"]
     board_grid = game["board"].get_grid()
@@ -668,6 +678,7 @@ def valid_placements_for_piece(game, player, piece):
                     first_corner=(start_position["row"], start_position["col"]),
                     reserved_positions=reserved_positions,
                     ability=piece.get("ability"),
+                    connector_piece_ids=connector_piece_ids,
                 )
 
                 if result["valid"]:

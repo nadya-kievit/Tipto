@@ -118,6 +118,7 @@ test('blocked playback is reported without throwing', async t => {
 	const { contexts, warnings } = installFakeAudio(t)
 	const cleanup = prepareSoundEffects()
 	const failure = new Error('Browser blocked playback')
+	contexts[0].state = 'suspended'
 	contexts[0].resume = async () => { throw failure }
 	await assert.doesNotReject(playSound('place-piece'))
 	assert.deepEqual(warnings, [['Could not play place-piece sound:', failure]])
@@ -266,19 +267,48 @@ test('channel gains route music and effects through master while keep-alive bypa
 	assert.equal(effects.target.value, 0)
 })
 
-test('lobby previews use effects volume, never start music, and release the audio device', async t => {
-	const { contexts } = installFakeAudio(t)
+test('stopping music preserves victory effects and prevents music restarting on interaction', async t => {
+	const { contexts, listeners } = installFakeAudio(t)
+	const audio = await freshAudio()
+	const cleanup = audio.prepareSoundEffects()
+	t.after(cleanup)
+	await audio.playSound('pickup-piece')
+	const [context] = contexts
+	const music = context.sources.find(source => source.buffer?.decodedFrom === '/sounds/background.mp3')
+	audio.stopBackgroundMusic()
+	audio.stopBackgroundMusic()
+	assert.equal(music.stopped, true)
+	await audio.playSounds(['confetti', 'victory'])
+	listeners.get('pointerdown')()
+	assert.equal(context.closed, false)
+	assert.deepEqual(played(context), ['/sounds/pickup-piece.mp3', '/sounds/confetti.mp3', '/sounds/victory.mp3'])
+	assert.equal(context.sources.filter(source => source.buffer?.decodedFrom === '/sounds/background.mp3').length, 1)
+	assert.equal(await audio.playSound('background'), undefined)
+})
+
+test('volume previews outside gameplay stay silent without loading audio', async t => {
+	const { contexts, fetched } = installFakeAudio(t)
 	const audio = await freshAudio()
 	await audio.previewSoundEffects()
-	const [context] = contexts
-	assert.deepEqual(played(context), ['/sounds/place-piece.mp3'])
-	assert.equal(context.sources.filter(source => source.buffer?.decodedFrom === '/sounds/background.mp3').length, 0)
-	context.sources.at(-1).onended()
-	assert.equal(context.closed, true)
+	assert.equal(contexts.length, 0)
+	assert.deepEqual(fetched, [])
+})
+
+test('volume previews use game audio and stay silent after leaving gameplay', async t => {
+	const { contexts } = installFakeAudio(t)
+	const audio = await freshAudio()
+	const cleanup = audio.prepareSoundEffects()
+	await audio.previewSoundEffects()
+	assert.deepEqual(played(contexts[0]), ['/sounds/place-piece.mp3'])
 	audio.setMuted(true)
 	await audio.previewSoundEffects()
 	audio.setMuted(false)
 	audio.setEffectsVolume(0)
 	await audio.previewSoundEffects()
-	assert.equal(contexts.length, 1, 'Muted and zero-volume previews stay silent')
+	assert.equal(played(contexts[0]).length, 1)
+	cleanup()
+	audio.setEffectsVolume(80)
+	await audio.previewSoundEffects()
+	assert.equal(contexts.length, 1)
+	assert.equal(contexts[0].closed, true)
 })

@@ -1,7 +1,7 @@
 import useTurnTimer from './useTurnTimer'
 import { getPlayerColorHex } from '../playerColors'
 
-function TurnBanner({ canMove, game, isRestarting, isTie, onRestart, resultColor, winner }) {
+function TurnBanner({ canMove, currentPlayerId, game, isRestarting, isTie, onRestart, resultColor, winner }) {
 	const finished = game?.status === 'finished'
 	const timer = useTurnTimer(finished ? null : game?.turnEndsAt, game?.settings?.moveTimeLimitSeconds)
 	const currentPlayer = game?.players.find(player => player.id === game.currentPlayerId)
@@ -13,7 +13,9 @@ function TurnBanner({ canMove, game, isRestarting, isTie, onRestart, resultColor
 				{finished
 					? isTie
 						? "It's a tie!"
-						: `${winner?.name || 'A player'} won!`
+						: winner?.id === currentPlayerId && winner
+							? 'You won!'
+							: `${winner?.name || 'A player'} won!`
 					: canMove
 						? 'Your turn'
 						: `${currentPlayer?.name || 'Player'}'s turn`

@@ -12,11 +12,11 @@ Choose from three board styles, play with friends or fill empty seats with bots,
 
 ## How to play
 
-On your turn, choose one of your remaining pieces and rotate or flip it to fit. Your first piece must cover your marked starting square. After that, a regular piece must touch one of your own pieces at a corner without sharing an edge with any of them. Every piece must fit on playable squares without overlapping another piece.
+On your turn, choose one of your remaining pieces and rotate or flip it to fit. Your first piece must cover your marked starting square. After that, a regular piece must touch one of your own pieces at a corner or share an edge with your placed connector. It cannot share an edge with your own non-connector pieces. Every piece must fit on playable squares without overlapping another piece.
 
 Two special pieces change how you can connect:
-- Scout: You can place it without a corner connection, but it still can’t share an edge with your own pieces.
-- Connector: You can connect it to one of your own pieces along an edge or at a corner.
+- Scout: You can place it without a corner connection, but it can only share edges with your own placed connector.
+- Connector: You can connect it to one of your own pieces along an edge or at a corner. Its effect stays active after placement: your later pieces can connect along its edges without needing a corner connection.
 
 The game ends when nobody has a legal move left. Your score is the number of squares you covered, so a larger piece earns more points than a smaller one. The highest score wins.
 

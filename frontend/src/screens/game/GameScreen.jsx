@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { gameSocketUrl, getGame, quitGame, restartGame } from '../../services/api'
-import { getAudioSettings, playSound, playSounds, prepareSoundEffects, scheduleTurnCountdown, setMuted } from '../../services/soundEffects'
+import { getAudioSettings, playSound, playSounds, scheduleTurnCountdown, setMuted, stopBackgroundMusic } from '../../services/soundEffects'
 import Header from '../Header'
 import Board from './board/Board'
 import CursorPiece from './piece/CursorPiece'
@@ -111,7 +111,6 @@ function GameScreen({ gameId, onLeaveGame, onNewGame, onNeedsColor, onRegisterLe
 	const phoneSelectedPiece = isPhoneGame ? selectedPiece : null
 	const noticeMessage = game && credentials ? getNewGameNotice('', lastMessage, dismissedMessages) : ''
 
-	useEffect(() => prepareSoundEffects(), [])
 
 	useEffect(() => {
 		const mute = event => {
@@ -125,6 +124,10 @@ function GameScreen({ gameId, onLeaveGame, onNewGame, onNeedsColor, onRegisterLe
 
 	const turnEndsAt = game?.status === 'playing' ? game.turnEndsAt : null
 	useEffect(() => scheduleTurnCountdown(turnEndsAt), [turnEndsAt])
+
+	useEffect(() => {
+		if (isFinished) stopBackgroundMusic()
+	}, [isFinished])
 
 	useEffect(() => {
 		if (noticeMessage) playSound('notification')
@@ -592,6 +595,7 @@ function GameScreen({ gameId, onLeaveGame, onNewGame, onNeedsColor, onRegisterLe
 			>
 				<TurnBanner
 					canMove={canMove}
+					currentPlayerId={credentials?.playerId}
 					game={game}
 					isRestarting={isRestarting}
 					isTie={isTie}

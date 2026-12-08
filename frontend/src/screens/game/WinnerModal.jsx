@@ -26,7 +26,7 @@ function WinnerModal({ isOpen, isTie, leaderboard, onClose, resultColor, winner,
 				</div>
 
 				<div className="winnerTitle">
-					{isTie ? 'It\'s a tie!' : winner && winner.id === currentPlayerId ? 'You Won!' : `${winner?.name} won!`}
+					{isTie ? 'It\'s a tie!' : winner && winner.id === currentPlayerId ? 'You won!' : `${winner?.name} won!`}
 				</div>
 
 				<div className="leaderboardList">

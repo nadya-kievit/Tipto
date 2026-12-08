@@ -358,7 +358,7 @@ export default function usePhoneZoomDrag(rootRef, cameraRef, config, enabled) {
    p.el.classList.add('lifted')
    root.classList.add('dragging')
    const hint = root.querySelector('.dhText')
-   hint.textContent = p.piece.ability === 'scout' ? 'Scout: no corner needed; no own edges.' : p.piece.ability === 'connector' ? 'Connector: touch your edge or corner.' : 'Hold the piece against an edge'
+   hint.textContent = p.piece.ability === 'scout' ? 'Scout: no corner needed; only connector edges.' : p.piece.ability === 'connector' ? 'Connector: touch your edge or corner; its edges stay open.' : 'Hold the piece against an edge'
    hint.classList.toggle('rule', !!p.piece.ability)
    for (const tab of tabs) {
     tab.classList.remove('pulse', 'fire', 'fireSoft')

@@ -37,6 +37,7 @@ def validate_move(
     first_corner=None,
     reserved_positions=None,
     ability=None,
+    connector_piece_ids=None,
 ):
 
     if not cells:
@@ -96,10 +97,12 @@ def validate_move(
 
     touches_diagonal = False
     touches_side = False
+    touches_connector = False
+    connector_piece_ids = set(connector_piece_ids or [])
 
     for row, col in move_positions:
 
-        # Rule 4: cannot touch another placed tile horizontally/vertically
+        # Own edge contact is allowed when either piece is a connector.
         side_neighbors = [
             (row - 1, col),
             (row + 1, col),
@@ -113,10 +116,12 @@ def validate_move(
                 cell_belongs_to_player(board_grid[neighbor_row][neighbor_col], player_id)
             ):
                 touches_side = True
-                if ability != "connector":
+                neighbor_is_connector = board_grid[neighbor_row][neighbor_col].get("pieceId") in connector_piece_ids
+                touches_connector = touches_connector or neighbor_is_connector
+                if ability != "connector" and not neighbor_is_connector:
                     return {
                         "valid": False,
-                        "reason": "Piece cannot touch your own pieces horizontally or vertically."
+                        "reason": "Piece cannot share an edge with your own non-connector pieces."
                     }
 
         # Rule 5: must touch another placed tile diagonally
@@ -140,10 +145,10 @@ def validate_move(
             "reason": "Connector must touch one of your pieces along an edge or corner."
         }
 
-    if ability not in {"scout", "connector"} and not touches_diagonal:
+    if ability not in {"scout", "connector"} and not (touches_diagonal or touches_connector):
         return {
             "valid": False,
-            "reason": "Piece must touch one of your pieces diagonally."
+            "reason": "Piece must touch one of your pieces diagonally or share an edge with your connector."
         }
 
     return {

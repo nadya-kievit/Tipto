@@ -14,11 +14,17 @@ function reservedStartingSquares(players, playerId) {
 		.map(other => `${other.startPosition.row},${other.startPosition.col}`))
 }
 
-export function isValidPlacement(board, cells, player, isFirstMove, players, ability) {
-	return validatePlacement(board, cells, player, isFirstMove, reservedStartingSquares(players, player.id), ability)
+function placedConnectorIds(player) {
+	return new Set(player.pieces
+		.filter(piece => piece.placed && piece.ability === 'connector')
+		.map(piece => `${player.id}-${piece.name}`))
 }
 
-function validatePlacement(board, cells, player, isFirstMove, reservedStarts, ability) {
+export function isValidPlacement(board, cells, player, isFirstMove, players, ability) {
+	return validatePlacement(board, cells, player, isFirstMove, reservedStartingSquares(players, player.id), ability, placedConnectorIds(player))
+}
+
+function validatePlacement(board, cells, player, isFirstMove, reservedStarts, ability, connectorIds) {
 	const boardHeight = board.length
 	const boardWidth = board[0]?.length || 0
 	if (!cells.length || cells.some(cell =>
@@ -37,10 +43,17 @@ function validatePlacement(board, cells, player, isFirstMove, reservedStarts, ab
 		)
 	}
 
-	const touchesEdge = touchesOwnPiece(board, cells, player.id, EDGE_NEIGHBORS)
-	if (touchesEdge && ability !== 'connector') return false
+	let touchesEdge = false
+	for (const { row, col } of cells) {
+		for (const [dr, dc] of EDGE_NEIGHBORS) {
+			const neighbor = board[row + dr]?.[col + dc]
+			if (neighbor?.player !== player.id) continue
+			touchesEdge = true
+			if (ability !== 'connector' && !connectorIds.has(neighbor.pieceId)) return false
+		}
+	}
 	if (ability === 'scout') return true
-	return (ability === 'connector' && touchesEdge) || touchesOwnPiece(board, cells, player.id, CORNER_NEIGHBORS)
+	return touchesEdge || touchesOwnPiece(board, cells, player.id, CORNER_NEIGHBORS)
 }
 
 
@@ -53,6 +66,7 @@ function distanceToCell(pointerRow, pointerCol, row, col) {
 
 // Row/column order preserves distance ties. Availability searches can stop at the first result.
 function* legalPlacements(board, piece, player, isFirstMove, reservedStarts) {
+	const connectorIds = placedConnectorIds(player)
 	const boardHeight = board.length
 	const boardWidth = board[0]?.length || 0
 	const normalizedCells = displayCells(piece.cells, piece.rotation, piece.flipped)
@@ -63,7 +77,7 @@ function* legalPlacements(board, piece, player, isFirstMove, reservedStarts) {
 		for (let anchorCol = 0; anchorCol <= boardWidth - pieceCols; anchorCol += 1) {
 			const cells = normalizedCells.map(([row, col]) => ({ row: anchorRow + row, col: anchorCol + col }))
 
-			if (validatePlacement(board, cells, player, isFirstMove, reservedStarts, piece.ability)) {
+			if (validatePlacement(board, cells, player, isFirstMove, reservedStarts, piece.ability, connectorIds)) {
 				yield cells
 			}
 		}

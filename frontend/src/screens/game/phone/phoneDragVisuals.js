@@ -34,8 +34,8 @@ export function showDragVisuals(root, portals, floatingPiece, ghost, drag, color
 	const hint = root.querySelector('.dhText')
 	const { ability } = drag.piece
 	hint.textContent = 'Hold the piece against an edge'
-	if (ability === 'scout') hint.textContent = 'Scout: no corner needed; no own edges.'
-	if (ability === 'connector') hint.textContent = 'Connector: touch your edge or corner.'
+	if (ability === 'scout') hint.textContent = 'Scout: no corner needed; only connector edges.'
+	if (ability === 'connector') hint.textContent = 'Connector: touch your edge or corner; its edges stay open.'
 	hint.classList.toggle('rule', Boolean(ability))
 
 	for (const portal of portals) {

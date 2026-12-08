@@ -4,6 +4,7 @@ import LobbyScreen from '../screens/lobby/LobbyScreen'
 import GameScreen from '../screens/game/GameScreen'
 import BackgroundPieces from './piece-background/BackgroundPieces'
 import { createGame, wakeGameServer } from '../services/api'
+import { prepareSoundEffects } from '../services/soundEffects'
 import { createRoomNavigation } from './roomNavigation'
 import usePhoneLayout from './usePhoneLayout'
 import './phone-layout.css'
@@ -50,6 +51,10 @@ function App() {
 	const hasGameSession = route.screen === 'game' && Boolean(localStorage.getItem(`tipto-player-${route.gameId}`))
 
 	const isPhoneGame = phoneMode === 'portrait'
+
+	useEffect(() => {
+		if (hasGameSession) return prepareSoundEffects()
+	}, [hasGameSession])
 
 	useEffect(() => {
 		wakeGameServer().catch(() => {})

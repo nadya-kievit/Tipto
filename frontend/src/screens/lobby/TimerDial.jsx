@@ -75,17 +75,22 @@ function TimerDial({ value, readOnly, disabled, onChange }) {
 		return Promise.resolve().then(() => onChange(next)).finally(() => setOptimisticValue(current => Object.is(current, next) ? undefined : current))
 	}
 
+	const updateDrag = next => {
+		setDraft(next)
+	}
+
 	const beginDrag = event => {
 		if (inactive || event.pointerType === 'touch' && !event.target.classList.contains('dialKnobHitTarget')) return
 		const next = timerFromPointer(event, faceRef.current)
 		if (next === null) return
 		faceRef.current.setPointerCapture(event.pointerId)
-		setDraft(next)
+		updateDrag(next)
 	}
 
 	const commit = event => {
 		if (!dragging) return
 		const next = timerFromPointer(event, faceRef.current, false)
+		if (next !== null) updateDrag(next)
 		setDraft(null)
 		if (next !== null) {
 			save(next)
@@ -134,7 +139,7 @@ function TimerDial({ value, readOnly, disabled, onChange }) {
 						const next = timerFromPointer(event, faceRef.current, !dragging)
 						setGhostValue(event.pointerType === 'touch' ? null : next)
 						if (dragging && next !== null) {
-							setDraft(next)
+							updateDrag(next)
 						}
 					}}
 					onPointerUp={commit}

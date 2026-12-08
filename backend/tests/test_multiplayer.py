@@ -593,7 +593,7 @@ def test_other_players_do_not_count_as_diagonal_contact():
 
     assert response.json() == {
         "valid": False,
-        "reason": "Piece must touch one of your pieces diagonally.",
+        "reason": "Piece must touch one of your pieces diagonally or share an edge with your connector.",
     }
 
 

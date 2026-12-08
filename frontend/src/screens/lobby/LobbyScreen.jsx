@@ -232,6 +232,10 @@ function LobbyScreen({ gameId, onLeave, onStarted, onRemoved, onRegisterLeave })
 		return changeSettings({ boardLayout })
 	}
 
+	const handleAddBot = () => {
+		return managePlayers(() => addLobbyBot(gameId, session))
+	}
+
 	const managePlayers = async action => {
 		setError('')
 		try {
@@ -313,7 +317,7 @@ function LobbyScreen({ gameId, onLeave, onStarted, onRemoved, onRegisterLeave })
 								type="button" 
 								className="lobbyAddBot" 
 								disabled={!connected || starting || game.players.length >= MAX_PLAYERS} 
-								onClick={() => managePlayers(() => addLobbyBot(gameId, session))}
+								onClick={handleAddBot}
 							>
 								+ Add bot
 							</button>

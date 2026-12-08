@@ -48,6 +48,37 @@ test('Connector previews permit touching multiple pieces', () => {
 	assert.equal(isValidPlacement(board, [{ row: 3, col: 4 }], ownPlayer, false, [], 'connector'), true)
 })
 
+test('placed connector edges remain available without a corner connection', () => {
+	const board = makeBoard()
+	const player = { ...ownPlayer, pieces: [{ name: 'bridge', placed: true, ability: 'connector' }] }
+	board[3][3] = { occupied: true, player: player.id, pieceId: 'p1-bridge' }
+	for (const [row, col] of [[2, 3], [4, 3], [3, 2], [3, 4]]) {
+		for (const ability of abilities) {
+			assert.equal(isValidPlacement(board, [{ row, col }], player, false, [player], ability), true)
+		}
+	}
+	// The exception does not transfer to regular pieces attached to the connector.
+	board[3][4] = { occupied: true, player: player.id, pieceId: 'p1-regular' }
+	assert.equal(isValidPlacement(board, [{ row: 3, col: 5 }], player, false, [player]), false)
+	// A connector contact cannot excuse an additional regular-piece edge contact.
+	assert.equal(isValidPlacement(board, [{ row: 4, col: 3 }, { row: 4, col: 4 }], player, false, [player]), false)
+	board[3][3].player = 'p2'
+	assert.equal(isValidPlacement(board, [{ row: 3, col: 2 }], player, false, [player]), false)
+})
+
+test('placement searches find a regular piece with only a connector edge available', () => {
+	const board = makeBoard(3, 1)
+	const piece = { name: 'single', cells: [[0, 0]], rotation: 0, flipped: false }
+	const player = { ...ownPlayer, pieces: [{ name: 'bridge', placed: true, ability: 'connector' }, piece] }
+	board[0][0] = { occupied: true, player: player.id, pieceId: 'p1-bridge' }
+	board[0][2].playable = false
+	assert.deepEqual(closestLegalPlacement(board, piece, player, false, [player], 0.5, 1.5), [{ row: 0, col: 1 }])
+	assert.equal(canPlacePieceInOrientation(board, piece, 0, false, player, false, [player]), true)
+	assert.equal(canPlacePieceInAnyOrientation(board, piece, player, false, [player]), true)
+	player.pieces[0].placed = false
+	assert.equal(canPlacePieceInAnyOrientation(board, piece, player, false, [player]), false)
+})
+
 test('piece remains playable when only another orientation has a placement', () => {
 	const board = makeBoard(1, 2)
 	const player = { id: 'p1', pieces: [], startPosition: { row: 0, col: 0 } }
