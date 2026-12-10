@@ -13,13 +13,13 @@ function Board({board, onTileClick, onBoardPointerMove, onBoardLeave, hoverCells
 	//Map for the starting position of each player
 	const startingPlayers = new Map(players
 		.filter(player =>
-			player.startPosition && !player.pieces.some(piece => piece.placed))
+			player.startPosition && !player.completedSets && !player.pieces.some(piece => piece.placed))
 		.map(player =>
 			[`${player.startPosition.row},${player.startPosition.col}`, player]
 		)
 	)
 
-	const abilities = new Map(players.flatMap(player => player.pieces
+	const abilities = new Map(players.flatMap(player => player.placedAbilities ? Object.entries(player.placedAbilities) : player.pieces
 		.filter(piece => piece.placed && piece.ability)
 		.map(piece => [`${player.id}-${piece.name}`, piece.ability])))
 

@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketState
 
+from app.game import bots, botsearch
 from app.game.board import Board
 from app.game.board_layouts import (
     SUPPORTED_LAYOUTS,
@@ -94,6 +95,8 @@ game_locks = {}
 reserved_game_ids = set()
 
 BOT_MOVE_DELAY_SECONDS = 2
+BOT_THINK_SECONDS = botsearch.SEARCH_SECONDS  # most a bot spends looking ahead before it moves
+_NOT_COMPUTED = object()
 TURN_SAVE_RETRY_SECONDS = 2
 
 
@@ -151,7 +154,7 @@ class RemoveLobbyPlayerRequest(QuitRequest):
     targetPlayerId: str
 
 
-def make_piece_set():
+def make_piece_set(previous_pieces=None):
     pieces = [
         {
             "name": piece.name,
@@ -160,7 +163,15 @@ def make_piece_set():
         }
         for piece in ALL_PIECES
     ]
-    scout, connector = random.sample(pieces, 2)
+    previous = {piece.get("ability"): piece["name"] for piece in previous_pieces or [] if piece.get("ability")}
+    choices = [
+        (scout, connector)
+        for scout in pieces for connector in pieces
+        if scout is not connector
+        and scout["name"] != previous.get("scout")
+        and connector["name"] != previous.get("connector")
+    ]
+    scout, connector = random.choice(choices) if previous else random.sample(pieces, 2)
     scout["ability"] = "scout"
     connector["ability"] = "connector"
     return pieces
@@ -282,6 +293,9 @@ def public_player(player, viewer_id=None):
             }
             for piece in player["pieces"]
         ],
+        "completedSets": player.get("completedSets", 0),
+        "completedBlocks": player.get("completedBlocks", 0),
+        "placedAbilities": placed_abilities(player),
         "isOutOfMoves": player.get("isOutOfMoves", False),
         "settingsPlayerKey": player["settingsPlayerKey"],
         "isBot": player.get("isBot", False),
@@ -559,7 +573,7 @@ def validate_player_move(game, player, move):
             "reason": "That piece has already been placed.",
         }
 
-    is_first_move = not any(piece["placed"] for piece in player["pieces"])
+    is_first_move = not has_placed_piece(player)
     start_position = player["startPosition"]
     reserved_positions = {
         (other_player["startPosition"]["row"], other_player["startPosition"]["col"])
@@ -567,7 +581,7 @@ def validate_player_move(game, player, move):
         if (
             other_player["id"] != player["id"]
             and other_player["startPosition"] is not None
-            and not any(piece["placed"] for piece in other_player["pieces"])
+            and not has_placed_piece(other_player)
         )
     }
 
@@ -583,12 +597,37 @@ def validate_player_move(game, player, move):
     )
 
 
-def placed_connector_ids(player):
+def has_placed_piece(player):
+    return player.get("completedSets", 0) > 0 or any(piece["placed"] for piece in player["pieces"])
+
+
+def board_piece_id(player, piece_name):
+    base = f'{player["id"]}-{piece_name}'
+    generation = player.get("completedSets", 0)
+    return f"{base}-set{generation + 1}" if generation else base
+
+
+def placed_abilities(player):
     return {
-        f'{player["id"]}-{piece["name"]}'
-        for piece in player["pieces"]
-        if piece["placed"] and piece.get("ability") == "connector"
+        **player.get("previousAbilities", {}),
+        **{
+            board_piece_id(player, piece["name"]): piece["ability"]
+            for piece in player["pieces"]
+            if piece["placed"] and piece.get("ability")
+        },
     }
+
+
+def placed_connector_ids(player):
+    return {piece_id for piece_id, ability in placed_abilities(player).items() if ability == "connector"}
+
+
+def refresh_piece_set(player):
+    player["previousAbilities"] = placed_abilities(player)
+    player["completedBlocks"] = player_block_count(player)
+    player["pieces"] = make_piece_set(player["pieces"])
+    player["completedSets"] = player.get("completedSets", 0) + 1
+
 
 
 def normalize_cells(cells):
@@ -633,7 +672,7 @@ def piece_orientations(piece):
 
 
 def player_block_count(player):
-    return sum(
+    return player.get("completedBlocks", 0) + sum(
         len(piece["cells"])
         for piece in player["pieces"]
         if piece["placed"]
@@ -642,7 +681,7 @@ def player_block_count(player):
 
 def valid_placements_for_piece(game, player, piece):
     connector_piece_ids = placed_connector_ids(player)
-    is_first_move = not any(piece["placed"] for piece in player["pieces"])
+    is_first_move = not has_placed_piece(player)
     start_position = player["startPosition"]
     board_grid = game["board"].get_grid()
     board_height = len(board_grid)
@@ -653,7 +692,7 @@ def valid_placements_for_piece(game, player, piece):
         if (
             other_player["id"] != player["id"]
             and other_player["startPosition"] is not None
-            and not any(piece["placed"] for piece in other_player["pieces"])
+            and not has_placed_piece(other_player)
         )
     }
 
@@ -725,6 +764,48 @@ def choose_automatic_move(game, player, rng=random):
 
 
 def choose_random_bot_move(game, player, rng=random):
+    return choose_automatic_move(game, player, rng)
+
+
+def choose_bot_move(game, player, rng=random, precomputed=_NOT_COMPUTED):
+    """Pick a bot's move; fall back to a random legal move if anything goes wrong.
+
+    ``precomputed`` is a move the bot already thought out in a worker thread (see
+    ``start_bot_thinking``).  Without it the bot plays the one-move rulebook, which is instant.
+    """
+    try:
+        if precomputed is _NOT_COMPUTED:
+            connector_ids = {other["id"]: placed_connector_ids(other) for other in game["players"]}
+            move = botsearch.choose_game_move(game, player["id"], connector_ids, rng=rng, seconds=0)
+        else:
+            move = precomputed
+        if move is None:
+            return None
+        piece = next(
+            (piece for piece in player["pieces"] if piece["name"] == move["pieceName"] and not piece["placed"]),
+            None,
+        )
+        if piece is not None:
+            checked = validate_move(
+                board_grid=game["board"].get_grid(),
+                cells=move["cells"],
+                is_first_move=not has_placed_piece(player),
+                player_id=player["id"],
+                first_corner=(player["startPosition"]["row"], player["startPosition"]["col"]),
+                reserved_positions={
+                    (other["startPosition"]["row"], other["startPosition"]["col"])
+                    for other in game["players"]
+                    if other["id"] != player["id"]
+                    and other["startPosition"] is not None
+                    and not has_placed_piece(other)
+                },
+                ability=piece.get("ability"),
+                connector_piece_ids=placed_connector_ids(player),
+            )
+            if checked["valid"]:
+                return move
+    except Exception:
+        pass
     return choose_automatic_move(game, player, rng)
 
 
@@ -900,7 +981,7 @@ def apply_move(game, player, piece_name, cells, source="human"):
         cells,
         player=player["id"],
         color=player["color"],
-        piece_id=f'{player["id"]}-{piece_name}',
+        piece_id=board_piece_id(player, piece_name),
     )
 
     piece = next(piece for piece in player["pieces"] if piece["name"] == piece_name)
@@ -911,7 +992,16 @@ def apply_move(game, player, piece_name, cells, source="human"):
         "cells": cells,
         "source": source,
     })
+    refreshed = all(piece["placed"] for piece in player["pieces"])
+    if refreshed:
+        refresh_piece_set(player)
+    previous_notice = game["notice"]
     refresh_out_of_moves(game)
+    if refreshed:
+        refresh_notice = f'{player["name"]} placed every piece! Their pieces refreshed.'
+        if game["notice"] and game["notice"] != previous_notice:
+            refresh_notice += " " + game["notice"]
+        game["notice"] = refresh_notice
     advance_turn(game)
 
 
@@ -919,7 +1009,30 @@ class StaleTurn(Exception):
     pass
 
 
-def apply_automatic_turn(game, expected_player_id, expected_turn_number, source):
+def start_bot_thinking(game):
+    """Let the current bot look ahead in a worker thread while the turn delay runs.
+
+    The game is copied into a plain snapshot first (quick), so the thread never touches live data.
+    Returns an awaitable that gives the move, or ``_NOT_COMPUTED`` if the bot could not think it out.
+    """
+    try:
+        player = game["players"][game["currentTurnIndex"]]
+        connector_ids = {other["id"]: placed_connector_ids(other) for other in game["players"]}
+        state, index = botsearch.snapshot(game, player["id"], connector_ids)
+    except Exception:
+        return None
+    seconds = BOT_THINK_SECONDS
+
+    def think():
+        try:
+            return botsearch.move_from_snapshot(state, index, rng=random.Random(), seconds=seconds)
+        except Exception:
+            return _NOT_COMPUTED
+
+    return asyncio.ensure_future(asyncio.to_thread(think))
+
+
+def apply_automatic_turn(game, expected_player_id, expected_turn_number, source, bot_move=_NOT_COMPUTED):
     turn = turn_task_key(game)
     if turn is None:
         raise StaleTurn
@@ -929,7 +1042,10 @@ def apply_automatic_turn(game, expected_player_id, expected_turn_number, source)
         raise StaleTurn
 
     player = game["players"][game["currentTurnIndex"]]
-    move = choose_automatic_move(game, player)
+    if source == "bot":
+        move = choose_bot_move(game, player, precomputed=bot_move)
+    else:
+        move = choose_automatic_move(game, player)
     if move is None:
         player["isOutOfMoves"] = True
         game["notice"] = f'{player["name"]} ran out of moves.'
@@ -937,9 +1053,11 @@ def apply_automatic_turn(game, expected_player_id, expected_turn_number, source)
         advance_turn(game)
         return
 
+    completed_sets = player.get("completedSets", 0)
     apply_move(game, player, move["pieceName"], move["cells"], source=source)
     if source == "timeout" and game["status"] == "playing":
-        game["notice"] = f'{player["name"]} ran out of time. A piece was placed automatically.'
+        timeout_notice = f'{player["name"]} ran out of time. A piece was placed automatically.'
+        game["notice"] = game["notice"] + " " + timeout_notice if player.get("completedSets", 0) > completed_sets else timeout_notice
 
 
 async def run_automatic_turn(
@@ -951,12 +1069,18 @@ async def run_automatic_turn(
 ):
     current_task = asyncio.current_task()
 
+    thinking = None
     try:
+        if source == "bot" and BOT_THINK_SECONDS > 0 and games.get(game_id):
+            thinking = start_bot_thinking(games[game_id])
         await asyncio.sleep(delay_seconds)
+        bot_move = _NOT_COMPUTED
+        if thinking is not None:
+            bot_move = await thinking
         while True:
             try:
                 async with edit_game(game_id) as game:
-                    apply_automatic_turn(game, expected_player_id, expected_turn_number, source)
+                    apply_automatic_turn(game, expected_player_id, expected_turn_number, source, bot_move)
                 break
             except StaleTurn:
                 return
@@ -1406,6 +1530,9 @@ def make_rematch_lobby(game, game_id):
     )
     for player in lobby["players"]:
         player["pieces"] = make_piece_set()
+        player["completedSets"] = 0
+        player["completedBlocks"] = 0
+        player["previousAbilities"] = {}
         player["isOutOfMoves"] = False
         player["startPosition"] = None
         player["corner"] = None

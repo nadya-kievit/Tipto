@@ -16,6 +16,22 @@ function makeBoard(width = 12, height = 12) {
 
 const ownPlayer = { id: 'p1', pieces: [], startPosition: { row: 3, col: 3 } }
 const abilities = [undefined, 'scout', 'connector']
+
+test('fresh inventories continue from old territory and preserve old connector edges', () => {
+	const board = makeBoard()
+	const player = { ...ownPlayer, completedSets: 1, pieces: [{ name: 'I1', placed: false }], placedAbilities: { 'p1-old-connector': 'connector' } }
+	board[3][3] = { occupied: true, player: 'p1', pieceId: 'p1-old-connector' }
+	assert.equal(isValidPlacement(board, [{ row: 3, col: 4 }], player, true, [player]), true)
+	assert.equal(isValidPlacement(board, [{ row: 4, col: 4 }], player, true, [player]), true)
+	assert.equal(isValidPlacement(board, [{ row: 0, col: 0 }], player, true, [player]), false)
+	assert.equal(canPlacePieceInAnyOrientation(board, { name: 'I1', cells: [[0, 0]] }, player, true, [player]), true)
+})
+
+test('refreshed players do not reserve their old starting square again', () => {
+	const board = makeBoard()
+	const refreshed = { id: 'p2', completedSets: 1, startPosition: { row: 0, col: 0 }, pieces: [] }
+	assert.equal(isValidPlacement(board, [{ row: 0, col: 0 }], ownPlayer, false, [ownPlayer, refreshed], 'scout'), true)
+})
 const cases = [
 	['isolated', 0, 0, ['scout']],
 	['own edge', 3, 4, ['connector']],

@@ -383,6 +383,12 @@
 	}
 }
 
+@media (max-width: 560px), (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
+	.lobbyScreen .appHeader.appHeader .headerMute {
+		display: none;
+	}
+}
+
 @media (max-width: 380px) {
 	.appHeader,
 	.gamePage .appHeader {

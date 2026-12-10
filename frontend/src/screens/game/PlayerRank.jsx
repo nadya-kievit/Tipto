@@ -10,7 +10,7 @@ function PlayerRank({ currentUserId, game, portraitComputer }) {
 	const playerProgress = useMemo(() => game.players
 		.map((player, originalIndex) => ({
 			player, originalIndex,
-			placedBlocks: player.pieces.reduce((total, piece) => total + (piece.placed ? piece.cells.length : 0), 0),
+			placedBlocks: (player.completedBlocks || 0) + player.pieces.reduce((total, piece) => total + (piece.placed ? piece.cells.length : 0), 0),
 			left: player.pieces.filter(piece => !piece.placed).length,
 		}))
 		.sort((a, b) => b.placedBlocks - a.placedBlocks), [game.players])

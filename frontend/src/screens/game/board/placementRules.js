@@ -10,11 +10,13 @@ function touchesOwnPiece(board, cells, playerId, directions) {
 
 function reservedStartingSquares(players, playerId) {
 	return new Set(players
-		.filter(other => other.id !== playerId && other.startPosition && !other.pieces.some(piece => piece.placed))
+		.filter(other => other.id !== playerId && other.startPosition && !other.completedSets && !other.pieces.some(piece => piece.placed))
 		.map(other => `${other.startPosition.row},${other.startPosition.col}`))
 }
 
 function placedConnectorIds(player) {
+	if (player.placedAbilities) return new Set(Object.entries(player.placedAbilities)
+		.filter(([, ability]) => ability === 'connector').map(([id]) => id))
 	return new Set(player.pieces
 		.filter(piece => piece.placed && piece.ability === 'connector')
 		.map(piece => `${player.id}-${piece.name}`))
@@ -25,6 +27,7 @@ export function isValidPlacement(board, cells, player, isFirstMove, players, abi
 }
 
 function validatePlacement(board, cells, player, isFirstMove, reservedStarts, ability, connectorIds) {
+	if (player.completedSets) isFirstMove = false
 	const boardHeight = board.length
 	const boardWidth = board[0]?.length || 0
 	if (!cells.length || cells.some(cell =>

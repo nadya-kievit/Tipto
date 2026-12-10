@@ -81,7 +81,7 @@ function GameScreen({ gameId, onLeaveGame, onNewGame, onNeedsColor, onRegisterLe
 			return playableNames
 		}
 
-		const isFirstMove = !me.pieces.some(piece => piece.placed)
+		const isFirstMove = !me.completedSets && !me.pieces.some(piece => piece.placed)
 
 		for (const piece of me.pieces) {
 			if (piece.placed) continue
@@ -479,7 +479,7 @@ function GameScreen({ gameId, onLeaveGame, onNewGame, onNeedsColor, onRegisterLe
 			return
 		}
 
-		const isFirstMove = !me.pieces.some(piece => piece.placed)
+		const isFirstMove = !me.completedSets && !me.pieces.some(piece => piece.placed)
 		const nearestCells = closestLegalPlacement(
 			board, selectedPiece, me, isFirstMove,
 			game?.players || [], pointerRow, pointerCol,

@@ -44,7 +44,7 @@ const ICONS = {
 }
 
 function score(player) {
-	return player.pieces.reduce((sum, piece) => sum + (piece.placed ? piece.cells.length : 0), 0)
+	return (player.completedBlocks || 0) + player.pieces.reduce((sum, piece) => sum + (piece.placed ? piece.cells.length : 0), 0)
 }
 
 function Icon({ kind = 'chevron' }) {
@@ -328,7 +328,7 @@ export default function PhoneGameLayout({
 	const current = game.players.find(player => player.id === game.currentPlayerId)
 	const players = [...game.players].sort((a, b) => score(b) - score(a))
 	const remaining = pieces.filter(piece => !piece.placed)
-	const abilities = new Map(game.players.flatMap(player => player.pieces
+	const abilities = new Map(game.players.flatMap(player => player.placedAbilities ? Object.entries(player.placedAbilities) : player.pieces
 		.filter(piece => piece.placed && piece.ability)
 		.map(piece => [`${player.id}-${piece.name}`, piece.ability])))
 	const starts = new Map(game.players
