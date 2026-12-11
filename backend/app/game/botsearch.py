@@ -24,6 +24,8 @@ import time
 from app.game import bots
 from app.game.bots import (
     DEFAULT_WEIGHTS,
+    diag_spread,
+    edge_spread,
     MAX_SIZE,
     NEW_OPTIONS_FULL,
     TERRITORY_FULL,
@@ -44,17 +46,27 @@ ENDGAME_SECONDS = 1.5     # share of that the exact solver may use
 
 CANDIDATES = 8            # moves from the rulebook ranking that get looked at
 PHASE_B_KEEP = 5          # candidates that go on to the two-round look
+PHASE_C_KEEP = 3          # ... and the best of those get a three-round look if time is left
 OPP_TOP = 3               # an opponent is predicted to play one of their top 3 moves
 OPP_TEMPERATURE = 3.0     # softmax temperature in rulebook points (lower = more predictable)
 OPP_HEAVY_KEEP = 6        # opponents' moves are ranked with a cheaper evaluation
+OPP_EXPOSURE = False      # ... which also skips the Exposed-spots criterion (S9)
 MIN_CHANCE = 0.04         # opponent replies less likely than this (along a line) are ignored
 PRIOR = 0.5               # weight of the one-move rulebook score next to the lookahead value
 WIN_BONUS = 30.0          # added to a finished game the bot wins (subtracted if it loses)
 MOBILITY_CAP = 12         # spots beyond this stop counting in the position score
 SCOUT_SPOT_VALUE = 3      # an unplayed Scout counts as this many extra spots
+EVAL_TERRITORY = "fade"  # "share" (board share), "cells" (cells, fades as the board fills) or "fade" (share, faded by the empty fraction)
+TERRITORY_REFERENCE_CELLS = 100  # a 1% share of a 100-cell board = 1 cell
+EVAL_POTENTIAL = True     # position score counts pieces that still have a home
+EVAL_EXCLUSIVE = False    # position score counts empty regions only one player can enter
+EXCLUSIVE_FROM = 0.0      # the exclusive-region term starts to count once the board is this full (and is at full strength 0.15 later)
+EXCLUSIVE_RATE = 0.3      # points per cell of a region only I can enter, as a share of a cell's value
 
-ENDGAME_MAX_MOVES = 40    # solver runs when all players together have at most this many legal moves
-ENDGAME_NODES = 40000
+ENDGAME_MAX_MOVES = 40    # solver runs first when all players together have at most this many legal moves
+ENDGAME_LATE_MOVES = 80   # up to this many: look ahead briefly, then give the rest of the time to the solver
+ENDGAME_LOOK_SECONDS = 0.8  # ... that brief look
+ENDGAME_NODES = 400000    # (the clock is the real limit)
 EXACT_WIN = 1000          # exact solver: a win is worth this much more than any margin
 
 
@@ -96,7 +108,7 @@ def _advance(state):
     return False
 
 
-def _place(state, index, name, mask, rng):
+def _place(state, index, name, mask, rng, refresh=True):
     ps = state.players[index]
     piece = next(p for p in ps.pieces if p[0] == name)
     state.occ |= mask
@@ -108,6 +120,8 @@ def _place(state, index, name, mask, rng):
     ps.started = True
     refreshed = False
     if all(p[3] for p in ps.pieces):
+        if not refresh:
+            return True
         previous = {p[2]: p[0] for p in ps.pieces if p[2]}
         ps.pieces = fresh_pieces(previous, rng)
         ps.sets += 1
@@ -134,11 +148,50 @@ def _signature(state):
 # Position score
 # --------------------------------------------------------------------------
 
+def _regions(free, stride):
+    """Split the empty cells into groups that touch each other (sides or corners)."""
+    regions = []
+    remaining = free
+    while remaining:
+        region = remaining & -remaining
+        while True:
+            grown = (region | bots.edge_spread(region, stride) | bots.diag_spread(region, stride)) & remaining
+            if grown == region:
+                break
+            region = grown
+        regions.append(region)
+        remaining &= ~region
+    return regions
+
+
+def _exclusive_cells(state, spots):
+    """Empty cells in regions that only one player can enter: {player index: cells}."""
+    stride = state.geo.stride
+    owned = {}
+    for region in _regions(state.geo.playable & ~state.occ, stride):
+        entrants = [index for index, mask in enumerate(spots) if mask & region]
+        if len(entrants) == 1:
+            owned[entrants[0]] = owned.get(entrants[0], 0) + region.bit_count()
+    return owned
+
+
+def _potential_share(state, index):
+    """Share (0..1) of the player's unplaced non-Scout pieces, by size, that still fit somewhere."""
+    player = state.players[index]
+    pieces = [p for p in player.pieces if not p[3] and p[2] != "scout"]
+    total = sum(p[1] for p in pieces)
+    if total == 0:
+        return 1.0
+    fitting = set(bots.fitting_names(state, index, {p[0] for p in pieces}))
+    return sum(p[1] for p in pieces if p[0] in fitting) / total
+
+
 def evaluate(state, me, weights):
     """How good the position is for player ``me``, in the same rulebook points as a move score.
 
     Mixes the same ingredients the move criteria use: score lead, my share of
-    the board, and how many spots I have against the opponents.
+    the board, how many spots I have against the opponents, whether my pieces
+    still have somewhere to go, and how much empty space only I can use.
     """
     players = state.players
     others = [i for i in range(len(players)) if i != me]
@@ -146,7 +199,8 @@ def evaluate(state, me, weights):
         return 0.0
     scores = [players[i].score for i in others]
     reference = 0.5 * sum(scores) / len(scores) + 0.5 * max(scores)
-    value = weights["points"] / MAX_SIZE * (players[me].score - reference)
+    point_value = weights["points"] / MAX_SIZE
+    value = point_value * (players[me].score - reference)
 
     if state.turn == -1:  # game over
         lead = players[me].score - max(scores)
@@ -169,10 +223,37 @@ def evaluate(state, me, weights):
         mobility.append(min(count, MOBILITY_CAP))
     counts = voronoi(stride, all_free, spots)
     total = sum(counts)
-    share = counts[me] / total if total else 0.0
-    value += weights["territory"] / TERRITORY_FULL * share
+    if EVAL_TERRITORY == "cells":
+        # cells I reach first minus the opponents' average
+        theirs_cells = sum(counts[i] for i in others) / len(others)
+        value += weights["territory"] / TERRITORY_FULL / TERRITORY_REFERENCE_CELLS * (counts[me] - theirs_cells)
+    elif EVAL_TERRITORY == "fade":
+        # board share, centred and faded by how much of the board is still empty, so that the
+        # score of a finished game and of a nearly finished one are on the same scale
+        playable = state.geo.playable.bit_count()
+        empty = (state.geo.playable & ~state.occ).bit_count()
+        active = max(1, sum(1 for player in players if not player.out))
+        share = counts[me] / total if total else 0.0
+        value += weights["territory"] / TERRITORY_FULL * (share - 1 / active) * (empty / playable)
+    else:
+        share = counts[me] / total if total else 0.0
+        value += weights["territory"] / TERRITORY_FULL * share
     opponent_mobility = sum(mobility[i] for i in others) / len(others)
     value += weights["new_options"] / NEW_OPTIONS_FULL * (mobility[me] - opponent_mobility)
+
+    if EVAL_POTENTIAL:
+        mine = _potential_share(state, me) if not players[me].out else 0.0
+        theirs = [_potential_share(state, i) if not players[i].out else 0.0 for i in others]
+        value += weights["potential_kept"] * (mine - sum(theirs) / len(theirs))
+    if EVAL_EXCLUSIVE:
+        owned = _exclusive_cells(state, spots)
+        mine = owned.get(me, 0)
+        theirs = sum(owned.get(i, 0) for i in others) / len(others)
+        factor = 1.0
+        if EXCLUSIVE_FROM > 0:
+            filled = 1 - (state.geo.playable & ~state.occ).bit_count() / state.geo.playable.bit_count()
+            factor = min(1.0, max(0.0, (filled - EXCLUSIVE_FROM) / 0.15))
+        value += point_value * EXCLUSIVE_RATE * factor * (mine - theirs)
     return value
 
 
@@ -187,15 +268,15 @@ class _Context:
         self.cache = {}
 
     def ranking(self, state, index, top):
-        key = (_signature(state), index, top)
+        """The player's best ``top`` moves by the rulebook (cheaper evaluation; cached per position)."""
+        key = (_signature(state), index)
         found = self.cache.get(key)
         if found is None:
             state.turn, saved = index, state.turn
-            ranked, _ = rank_moves(state, index, self.weights, self.rng, heavy_keep=OPP_HEAVY_KEEP)
+            ranked, _ = rank_moves(state, index, self.weights, self.rng, heavy_keep=OPP_HEAVY_KEEP, exposure=OPP_EXPOSURE)
             state.turn = saved
-            found = ranked[:top]
-            self.cache[key] = found
-        return found
+            found = self.cache[key] = ranked[:OPP_TOP]
+        return found[:top]
 
     def distribution(self, state, index):
         """The opponent's likely moves as [(probability, piece name, mask)], best first."""
@@ -277,103 +358,151 @@ def _count_moves(state, limit):
     return total
 
 
-def solve_endgame(state, me, ordered_moves, deadline):
+def solve_endgame(state, me, ordered_moves, deadline, values=None, max_moves=None):
     """Search every line to the end of the game; return the best (piece name, mask), or None.
 
     Opponents are assumed to play the line that is worst for ``me`` (a win is
     worth far more than any margin).  Gives up (None) if the position is too
-    big, the clock runs out, or somebody would finish their whole piece set.
+    big or the clock runs out.  A line where somebody uses up their whole piece set is scored as it stands
+    (their new set is random), so in those rare lines the result is an estimate.
+
+    The search works on one copy of the position, placing and taking back pieces in turn, and
+    makes moves piece by piece, largest first, so a cut-off often saves making the smaller pieces' moves.
     """
-    if _count_moves(state, ENDGAME_MAX_MOVES) > ENDGAME_MAX_MOVES:
+    limit = ENDGAME_MAX_MOVES if max_moves is None else max_moves
+    if _count_moves(state, limit) > limit:
         return None
 
-    rng = random.Random(0)
+    root = clone_state(state)
+    players = root.players
+    count = len(players)
+    placed = []
+    full_mask = []
+    bit_of = {}
+    for ps in players:
+        mask = 0
+        for k, piece in enumerate(ps.pieces):
+            bit_of[id(piece)] = 1 << k
+            if piece[3]:
+                mask |= 1 << k
+        placed.append(mask)
+        full_mask.append((1 << len(ps.pieces)) - 1)
     table = {}
     nodes = [0]
 
-    def terminal(st):
-        scores = [p.score for i, p in enumerate(st.players) if i != me]
-        margin = st.players[me].score - max(scores) if scores else st.players[me].score
+    def terminal():
+        scores = [p.score for i, p in enumerate(players) if i != me]
+        margin = players[me].score - max(scores) if scores else players[me].score
         return margin + (EXACT_WIN if margin > 0 else 0)
 
-    def solve(st, alpha, beta):
+    def next_mover(mover):
+        for offset in range(1, count + 1):
+            candidate = (mover + offset) % count
+            if not players[candidate].out:
+                return candidate
+        return None
+
+    def put(mover, piece, mask):
+        ps = players[mover]
+        root.occ |= mask
+        ps.own |= mask
+        if piece[2] == "connector":
+            ps.conn |= mask
+        piece[3] = True
+        ps.score += piece[1]
+        ps.started = True
+        placed[mover] |= bit_of[id(piece)]
+        return placed[mover] == full_mask[mover]
+
+    def take(mover, piece, mask, was_started):
+        ps = players[mover]
+        root.occ ^= mask
+        ps.own ^= mask
+        if piece[2] == "connector":
+            ps.conn ^= mask
+        piece[3] = False
+        ps.score -= piece[1]
+        ps.started = was_started
+        placed[mover] ^= bit_of[id(piece)]
+
+    def solve(mover, alpha, beta):
         nodes[0] += 1
         if nodes[0] > ENDGAME_NODES or (nodes[0] & 63 == 0 and time.monotonic() > deadline):
             raise _Abort
-        mover = st.turn
-        key = _signature(st)
+        key = (root.occ, mover, tuple([(p.own, p.conn, p.out) for p in players]), tuple(placed))
         stored = table.get(key)
+        first = None
         if stored is not None:
-            value, kind = stored
+            value, kind, first = stored
             if kind == "exact":
                 return value
             if kind == "lower" and value >= beta:
                 return value
             if kind == "upper" and value <= alpha:
                 return value
-        moves = list(generate_moves(st, mover))
-        if not moves:
-            passed = clone_state(st)
-            passed.players[mover].out = True
-            count = len(passed.players)
-            for offset in range(1, count + 1):
-                candidate = (mover + offset) % count
-                if not passed.players[candidate].out:
-                    passed.turn = candidate
-                    return solve(passed, alpha, beta)
-            return terminal(passed)
-        moves.sort(key=lambda item: item[0][1], reverse=True)
         maximizing = mover == me
         original = (alpha, beta)
         best = -10 ** 9 if maximizing else 10 ** 9
-        for piece, mask in moves:
-            child = clone_state(st)
-            if _place(child, mover, piece[0], mask, rng):
-                raise _Abort
-            nxt = None
-            count = len(child.players)
-            for offset in range(1, count + 1):
-                candidate = (mover + offset) % count
-                if not child.players[candidate].out:
-                    nxt = candidate
-                    break
-            child.turn = mover if nxt is None else nxt
-            value = solve(child, alpha, beta)
+        best_key = None
+        any_move = False
+        ps = players[mover]
+
+        def candidates():
+            if first is not None:
+                yield next(p for p in ps.pieces if p[0] == first[0]), first[1]
+            for piece, mask in generate_moves(root, mover, largest_first=True):
+                if first is not None and piece[0] == first[0] and mask == first[1]:
+                    continue
+                yield piece, mask
+
+        for piece, mask in candidates():
+            any_move = True
+            was_started = ps.started
+            if put(mover, piece, mask):
+                # somebody used their whole piece set: the new set is random, so stop here and
+                # count the score as it stands
+                value = terminal()
+            else:
+                value = solve(next_mover(mover), alpha, beta)
+            take(mover, piece, mask, was_started)
             if maximizing:
-                best = max(best, value)
+                if value > best:
+                    best, best_key = value, (piece[0], mask)
                 alpha = max(alpha, best)
             else:
-                best = min(best, value)
+                if value < best:
+                    best, best_key = value, (piece[0], mask)
                 beta = min(beta, best)
             if alpha >= beta:
                 break
+        if not any_move:
+            ps.out = True
+            nxt = next_mover(mover)
+            best = terminal() if nxt is None else solve(nxt, alpha, beta)
+            ps.out = False
+            best_key = None
         if best <= original[0]:
-            table[key] = (best, "upper")
+            table[key] = (best, "upper", best_key)
         elif best >= original[1]:
-            table[key] = (best, "lower")
+            table[key] = (best, "lower", best_key)
         else:
-            table[key] = (best, "exact")
+            table[key] = (best, "exact", best_key)
         return best
 
-    root = clone_state(state)
-    root.turn = me
     try:
         best_value = None
         best_move = None
         for name, mask in ordered_moves:
-            child = clone_state(root)
-            if _place(child, me, name, mask, rng):
-                return None
-            nxt = None
-            count = len(child.players)
-            for offset in range(1, count + 1):
-                candidate = (me + offset) % count
-                if not child.players[candidate].out:
-                    nxt = candidate
-                    break
-            child.turn = me if nxt is None else nxt
-            floor = -10 ** 9 if best_value is None else best_value - 1
-            value = solve(child, floor, 10 ** 9)
+            piece = next(p for p in players[me].pieces if p[0] == name)
+            was_started = players[me].started
+            if put(me, piece, mask):
+                value = terminal()
+            else:
+                floor = -10 ** 9 if (best_value is None or values is not None) else best_value - 1
+                value = solve(next_mover(me), floor, 10 ** 9)
+            take(me, piece, mask, was_started)
+            if values is not None:
+                values[(name, mask)] = value
             if best_value is None or value > best_value:
                 best_value, best_move = value, (name, mask)
     except _Abort:
@@ -392,49 +521,103 @@ def _tie_pick(ranked, rng):
     return piece[0], mask
 
 
-def search_move(state, index, weights=None, rng=random, seconds=SEARCH_SECONDS):
-    """Pick (piece_name, mask) for the player with lookahead, or None when there is no legal move."""
+def _cells(mask, stride):
+    return [[cell // stride, cell % stride] for cell in iter_bits(mask)]
+
+
+def search_move(state, index, weights=None, rng=random, seconds=SEARCH_SECONDS, info=None):
+    """Pick (piece_name, mask) for the player with lookahead, or None when there is no legal move.
+
+    ``info``, if given, is filled with what the bot looked at (for the game log): which path decided
+    the move, the candidates with their values, and how long it took.
+    """
     weights = weights or DEFAULT_WEIGHTS
     started = time.monotonic()
     deadline = started + seconds
+    diag = info if info is not None else {}
+    stride = state.geo.stride
+
+    def done(move, path):
+        diag["path"] = path
+        diag["seconds"] = round(time.monotonic() - started, 3)
+        return move
 
     ranked, killed = rank_moves(state, index, weights, rng)
     if not ranked:
-        return None
-    if killed or len(ranked) == 1 or seconds <= 0:
-        return _tie_pick(ranked, rng)
+        return done(None, "no moves")
+    diag["legalRanked"] = len(ranked)
+    diag["rulebook"] = [
+        {"piece": piece[0], "cells": _cells(mask, stride), "total": round(final, 2)}
+        for final, piece, mask in ranked[:CANDIDATES]
+    ]
+    if killed:
+        return done(_tie_pick(ranked, rng), "kill")
+    if len(ranked) == 1:
+        return done(_tie_pick(ranked, rng), "only move")
+    if seconds <= 0:
+        return done(_tie_pick(ranked, rng), "rulebook only")
 
-    # exact endgame
+    # exact endgame, small positions: solve first
     ordered = [(piece[0], mask) for _, piece, mask in ranked]
     seen = set(ordered)
     for piece, mask in generate_moves(state, index):
         if (piece[0], mask) not in seen:
             ordered.append((piece[0], mask))
             seen.add((piece[0], mask))
-    exact = solve_endgame(state, index, ordered, min(deadline, started + ENDGAME_SECONDS))
-    if exact is not None:
-        return exact
+    total = _count_moves(state, ENDGAME_LATE_MOVES)
+    if total <= ENDGAME_MAX_MOVES:
+        exact = solve_endgame(state, index, ordered, min(deadline, started + ENDGAME_SECONDS))
+        if exact is not None:
+            return done(exact, "endgame solved")
 
+    # bigger late positions: look ahead briefly, then give the rest of the time to the exact solver
+    late = total <= ENDGAME_LATE_MOVES and total > ENDGAME_MAX_MOVES
+    move, path = _look_ahead(state, index, ranked, weights, rng, started + (ENDGAME_LOOK_SECONDS if late else seconds), diag, stride)
+    if late:
+        exact = solve_endgame(state, index, ordered, deadline, None, ENDGAME_LATE_MOVES)
+        if exact is not None:
+            return done(exact, "endgame solved")
+    return done(move, path)
+
+
+def _look_ahead(state, index, ranked, weights, rng, deadline, diag, stride):
+    """The lookahead proper; returns (move, path name)."""
     ctx = _Context(weights, rng)
     entries = [
-        {"move": (piece[0], mask), "prior": final, "a": None, "b": None}
+        {"move": (piece[0], mask), "prior": final, "a": None, "b": None, "c": None}
         for final, piece, mask in ranked[:CANDIDATES]
     ]
 
     def blended(entry, key):
         return entry[key] + PRIOR * entry["prior"]
 
+    def report():
+        diag["candidates"] = [
+            {
+                "piece": e["move"][0],
+                "cells": _cells(e["move"][1], stride),
+                "rulebook": round(e["prior"], 2),
+                "oneRound": None if e["a"] is None else round(e["a"], 2),
+                "twoRounds": None if e["b"] is None else round(e["b"], 2),
+                "threeRounds": None if e["c"] is None else round(e["c"], 2),
+            }
+            for e in entries
+        ]
+
     # phase A: one full round ahead for every candidate
+    timed_out = False
     try:
         for entry in entries:
             child = clone_state(state)
             _play(child, index, entry["move"][0], entry["move"][1], rng)
             entry["a"] = expected_value(ctx, child, index, 1, deadline)
     except _Timeout:
-        pass
+        timed_out = True
     scored = [e for e in entries if e["a"] is not None]
     if not scored:
-        return _tie_pick(ranked, rng)
+        report()
+        diag["timedOut"] = True
+        return _tie_pick(ranked, rng), "rulebook (ran out of time)"
     scored.sort(key=lambda e: blended(e, "a"), reverse=True)
 
     # phase B: two full rounds ahead for the best few, best first
@@ -444,12 +627,33 @@ def search_move(state, index, weights=None, rng=random, seconds=SEARCH_SECONDS):
             _play(child, index, entry["move"][0], entry["move"][1], rng)
             entry["b"] = expected_value(ctx, child, index, 2, deadline)
     except _Timeout:
-        pass
+        timed_out = True
     deep = [e for e in scored if e["b"] is not None]
-    if deep:
-        return max(deep, key=lambda e: blended(e, "b"))["move"]
-    return scored[0]["move"]
+    deep.sort(key=lambda e: blended(e, "b"), reverse=True)
 
+    # phase C: with time to spare, three full rounds ahead for the best of those
+    if deep and not timed_out:
+        top = deep[:PHASE_C_KEEP]
+        try:
+            for entry in top:
+                child = clone_state(state)
+                _play(child, index, entry["move"][0], entry["move"][1], rng)
+                entry["c"] = expected_value(ctx, child, index, 3, deadline)
+        except _Timeout:
+            timed_out = True
+        if all(e["c"] is not None for e in top):
+            report()
+            diag["timedOut"] = timed_out
+            diag["cacheSize"] = len(ctx.cache)
+            return max(top, key=lambda e: blended(e, "c"))["move"], "three rounds"
+
+    report()
+    diag["timedOut"] = timed_out
+    diag["cacheSize"] = len(ctx.cache)
+    if deep:
+        diag["twoRoundCandidates"] = len(deep)
+        return deep[0]["move"], "two rounds"
+    return scored[0]["move"], "one round"
 
 def snapshot(game, player_id, connector_ids):
     """Copy the live game into a bot State (quick); returns (state, seat index)."""
@@ -459,12 +663,16 @@ def snapshot(game, player_id, connector_ids):
 
 
 def move_from_snapshot(state, index, weights=None, rng=random, seconds=SEARCH_SECONDS):
-    """Think about a snapshot (safe to run in a worker thread); returns {"pieceName", "cells"} or None."""
-    move = search_move(state, index, weights, rng, seconds)
+    """Think about a snapshot (safe to run in a worker thread).
+
+    Returns {"pieceName", "cells", "info"} (``info`` = what the bot looked at, for the game log) or None.
+    """
+    info = {}
+    move = search_move(state, index, weights, rng, seconds, info)
     if move is None:
         return None
     name, mask = move
-    return {"pieceName": name, "cells": mask_to_cells(mask, state.geo.stride)}
+    return {"pieceName": name, "cells": mask_to_cells(mask, state.geo.stride), "info": info}
 
 
 def choose_game_move(game, player_id, connector_ids, weights=None, rng=random, seconds=0):

@@ -59,7 +59,7 @@ _PIECE_ORIENTATIONS = {piece.name: _orientations(piece.cells) for piece in ALL_P
 # --------------------------------------------------------------------------
 
 class Geometry:
-    __slots__ = ("width", "height", "stride", "playable", "orients")
+    __slots__ = ("width", "height", "stride", "playable", "orients", "flat")
 
     def __init__(self, width, height, cells):
         self.width = width
@@ -80,6 +80,16 @@ class Geometry:
                     base |= 1 << (r * stride + c)
                 entries.append((cells_, max_r, max_c, base))
             self.orients[name] = entries
+        # for each piece: (row offset, column offset, mask at the top-left corner) for every way of
+        # laying one of its cells on an anchor cell
+        self.flat = {
+            name: [
+                (delta_r, delta_c, base)
+                for cells_, _, _, base in entries
+                for delta_r, delta_c in cells_
+            ]
+            for name, entries in self.orients.items()
+        }
 
     def cell_index(self, row, col):
         return row * self.stride + col
@@ -243,28 +253,46 @@ def regular_anchors(stride, free, own, conn):
 
 
 def _placements_at(geo, name, anchor_cells, free):
+    """Every distinct legal mask for the piece that covers at least one anchor cell.
+
+    No bounds checks are needed beyond the negative offsets: every placement that leaves the board
+    covers the never-playable spacer column or a cell outside the grid, so it fails the free test.
+    """
     stride = geo.stride
-    width = geo.width
-    height = geo.height
+    flat = geo.flat[name]
     seen = set()
     for anchor in anchor_cells:
         anchor_row, anchor_col = divmod(anchor, stride)
-        for cells_, max_r, max_c, base in geo.orients[name]:
-            for delta_r, delta_c in cells_:
-                off_r = anchor_row - delta_r
-                off_c = anchor_col - delta_c
-                if off_r < 0 or off_c < 0 or off_c + max_c >= width or off_r + max_r >= height:
-                    continue
-                mask = base << (off_r * stride + off_c)
-                if mask in seen:
-                    continue
+        for delta_r, delta_c, base in flat:
+            off_r = anchor_row - delta_r
+            off_c = anchor_col - delta_c
+            if off_r < 0 or off_c < 0:
+                continue
+            mask = base << (off_r * stride + off_c)
+            if mask & free == mask and mask not in seen:
                 seen.add(mask)
-                if mask & free != mask:
-                    continue
                 yield mask
 
 
-def piece_anchor_cells(state, index, piece, free, sample_scout=None, rng=random):
+def _has_placement(geo, name, anchor_cells, free, forbidden):
+    """Is there at least one legal mask? ``forbidden`` = cells (my non-connector pieces) the piece may not
+    touch by an edge, 0 when the piece is free to touch them."""
+    stride = geo.stride
+    flat = geo.flat[name]
+    for anchor in anchor_cells:
+        anchor_row, anchor_col = divmod(anchor, stride)
+        for delta_r, delta_c, base in flat:
+            off_r = anchor_row - delta_r
+            off_c = anchor_col - delta_c
+            if off_r < 0 or off_c < 0:
+                continue
+            mask = base << (off_r * stride + off_c)
+            if mask & free == mask and not (forbidden and edge_spread(mask, stride) & forbidden):
+                return True
+    return False
+
+
+def piece_anchor_cells(state, index, piece, free, sample_scout=None, rng=random, cache=None):
     ps = state.players[index]
     stride = state.geo.stride
     if not ps.started:
@@ -279,20 +307,27 @@ def piece_anchor_cells(state, index, piece, free, sample_scout=None, rng=random)
             real = set(iter_bits(regular_anchors(stride, free, ps.own, ps.conn)))
             cells = list(real | set(rng.sample(cells, sample_scout)))
         return cells
+    if cache is not None:
+        cells = cache.get("regular")
+        if cells is None:
+            cells = cache["regular"] = list(iter_bits(regular_anchors(stride, free, ps.own, ps.conn)))
+        return cells
     return list(iter_bits(regular_anchors(stride, free, ps.own, ps.conn)))
 
 
-def generate_moves(state, index, piece_names=None, sample_scout=None, rng=random):
+def generate_moves(state, index, piece_names=None, sample_scout=None, rng=random, largest_first=False):
     """Yield (piece, mask) for every legal move of the player (scout placements optionally sampled)."""
     ps = state.players[index]
     geo = state.geo
     stride = geo.stride
     free = free_cells_for(state, index)
     nonconn = ps.own & ~ps.conn
-    for piece in ps.pieces:
+    cache = {}
+    pieces = sorted(ps.pieces, key=lambda item: -item[1]) if largest_first else ps.pieces
+    for piece in pieces:
         if piece[3] or (piece_names is not None and piece[0] not in piece_names):
             continue
-        anchors = piece_anchor_cells(state, index, piece, free, sample_scout, rng)
+        anchors = piece_anchor_cells(state, index, piece, free, sample_scout, rng, cache)
         check_forbidden = ps.started and piece[2] != "connector" and nonconn
         for mask in _placements_at(geo, piece[0], anchors, free):
             if check_forbidden and edge_spread(mask, stride) & nonconn:
@@ -300,11 +335,38 @@ def generate_moves(state, index, piece_names=None, sample_scout=None, rng=random
             yield piece, mask
 
 
+def fitting_names(state, index, names):
+    """Of the given unplaced piece names, those that have at least one legal placement."""
+    ps = state.players[index]
+    geo = state.geo
+    stride = geo.stride
+    free = free_cells_for(state, index)
+    nonconn = ps.own & ~ps.conn
+    forbidden_all = nonconn
+    cache = {}
+    found = []
+    for piece in ps.pieces:
+        if piece[3] or piece[0] not in names:
+            continue
+        anchors = piece_anchor_cells(state, index, piece, free, None, random, cache)
+        forbidden = forbidden_all if ps.started and piece[2] != "connector" else 0
+        if _has_placement(geo, piece[0], anchors, free, forbidden):
+            found.append(piece[0])
+    return found
+
+
 def has_move(state, index):
     ps = state.players[index]
-    order = sorted((p for p in ps.pieces if not p[3]), key=lambda p: p[1])
-    for piece in order:
-        if next(generate_moves(state, index, {piece[0]}), None) is not None:
+    geo = state.geo
+    stride = geo.stride
+    free = free_cells_for(state, index)
+    nonconn = ps.own & ~ps.conn
+    forbidden_all = nonconn
+    cache = {}
+    for piece in sorted((p for p in ps.pieces if not p[3]), key=lambda p: p[1]):
+        anchors = piece_anchor_cells(state, index, piece, free, None, random, cache)
+        forbidden = forbidden_all if ps.started and piece[2] != "connector" else 0
+        if _has_placement(geo, piece[0], anchors, free, forbidden):
             return True
     return False
 
@@ -444,11 +506,7 @@ def opponent_profile(state, index):
 
 def _fit_still_exists(state, index, names):
     """Of the given piece names, those that still have at least one legal placement."""
-    kept = []
-    for name in names:
-        if next(generate_moves(state, index, {name}), None) is not None:
-            kept.append(name)
-    return kept
+    return fitting_names(state, index, set(names))
 
 
 def _my_potential_after(state, index, piece, mask):
@@ -509,12 +567,13 @@ def choose_move(state, index, weights=None, rng=random):
     return piece[0], mask
 
 
-def rank_moves(state, index, weights=None, rng=random, heavy_keep=HEAVY_KEEP):
+def rank_moves(state, index, weights=None, rng=random, heavy_keep=HEAVY_KEEP, exposure=True):
     """Score the player's moves with the rulebook.
 
     Returns ``(ranked, killed)``: ``ranked`` is a list of ``(total, piece, mask)`` sorted best first
     (empty when there is no legal move) and ``killed`` says the list holds only moves that eliminate
-    an opponent (rule H1).
+    an opponent (rule H1).  ``exposure=False`` skips the Exposed-spots criterion (S9, treated as 0),
+    which saves about half the time; the lookahead uses it when predicting opponents.
     """
     weights = weights or DEFAULT_WEIGHTS
     ps = state.players[index]
@@ -563,7 +622,13 @@ def rank_moves(state, index, weights=None, rng=random, heavy_keep=HEAVY_KEEP):
         if other_index == index or other.out or not other.started:
             continue
         spots = spots_of(state, other_index)
-        cover, fitting = opponent_profile(state, other_index)
+        if exposure:
+            cover, fitting = opponent_profile(state, other_index)
+        else:
+            cover = 0
+            names = _non_scout_names(other)
+            sizes = {piece[0]: piece[1] for piece in other.pieces}
+            fitting = {name: sizes[name] for name in fitting_names(state, other_index, names)}
         cover_union |= cover
         opponent_data.append((other_index, cover, fitting))
         if spots:

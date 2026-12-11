@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketState
 
+from app import game_log
 from app.game import bots, botsearch
 from app.game.board import Board
 from app.game.board_layouts import (
@@ -858,6 +859,7 @@ def finish_game(game):
         game["notice"] = f"Game over. Tie between {winner_names} with {winning_score} blocks."
     else:
         game["notice"] = "Game over."
+    game_log.log_end(game)
 
 
 def refresh_out_of_moves(game):
@@ -976,7 +978,8 @@ def start_current_turn(game):
     )
 
 
-def apply_move(game, player, piece_name, cells, source="human"):
+def apply_move(game, player, piece_name, cells, source="human", info=None):
+    game_log.log_move(game, player, piece_name, cells, source, info, placed_connector_ids)
     game["board"].place_piece(
         cells,
         player=player["id"],
@@ -1054,7 +1057,7 @@ def apply_automatic_turn(game, expected_player_id, expected_turn_number, source,
         return
 
     completed_sets = player.get("completedSets", 0)
-    apply_move(game, player, move["pieceName"], move["cells"], source=source)
+    apply_move(game, player, move["pieceName"], move["cells"], source=source, info=move.get("info"))
     if source == "timeout" and game["status"] == "playing":
         timeout_notice = f'{player["name"]} ran out of time. A piece was placed automatically.'
         game["notice"] = game["notice"] + " " + timeout_notice if player.get("completedSets", 0) > completed_sets else timeout_notice

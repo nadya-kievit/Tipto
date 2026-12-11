@@ -30,3 +30,6 @@ pnpm-debug.log*
 # Operating systems
 .DS_Store
 Thumbs.db
+
+# Game logs from play-testing the bot
+backend/logs/

@@ -1,0 +1,19 @@
+.backgroundPiece.cursorLogo {
+	position: fixed;
+	top: 0;
+	left: 0;
+	/* After the tiles at the same layer, below the screen content. */
+	z-index: -1;
+	pointer-events: none;
+	visibility: hidden;
+}
+
+.pregameCursorEnabled :where(.homeScreen, .lobbyScreen, .lobbyPage, .lobbyRightColumn),
+.pregameShell.pregameCursorEnabled {
+	cursor: none;
+}
+
+/* Stop cursor inheritance at the UI; controls retain their own cursor styles. */
+.pregameCursorEnabled :where(.homeLogo, .homeCard, .appHeader, .lobbyPanel, .lobbyFooter, .lobbyLoading, .lobbyError) {
+	cursor: auto;
+}

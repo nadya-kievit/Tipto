@@ -1,7 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { backgroundPieceAnchor, backgroundPieceCount, orderBackgroundPieces } from './backgroundDensity'
-import { advancePieces, arrangePieces } from './backgroundMotion'
+import { arrangePieces } from './backgroundMotion'
+import { createBackgroundSimulation, wrapOffsets } from './backgroundPhysics'
 import { createBackgroundVariants } from './backgroundVariants'
+import { cursorClipPath } from './cursorClip'
 import './background.css'
 
 const DEFAULT_BACKGROUND_PIECES = [
@@ -46,6 +48,7 @@ function BackgroundPieces({
 	opacity = 0.1,
 	compact = false,
 	topCollisionSelector,
+	cursorRef,
 	className = '',
 }) {
 	const containerRef = useRef(null)
@@ -70,7 +73,8 @@ function BackgroundPieces({
 			return Math.max(0, Math.min(height, obstacleBounds.bottom - containerBounds.top))
 		}
 		topBoundary = measureTopBoundary()
-		const movingPieces = [...container.children].map((element, index) => {
+		const pieceElements = [...container.children].filter(element => !element.classList.contains('backgroundPieceCopy'))
+		const movingPieces = pieceElements.map((element, index) => {
 			const piece = displayPieces[index]
 			const angle = Math.random() * Math.PI * 2
 			const speed = 48 + Math.random() * 60
@@ -90,22 +94,52 @@ function BackgroundPieces({
 				height: element.offsetHeight,
 			}
 		})
+		// The screen's edges loop, so a piece crossing one is drawn on both sides:
+		// each piece has up to three copies (beside, above or below, and diagonally
+		// across a corner), shown only while it crosses.
+		const isShown = element => element.getClientRects().length > 0
+		for (const piece of movingPieces) {
+			piece.shown = isShown(piece.element)
+			piece.copies = [0, 1, 2].map(() => {
+				const copy = piece.element.cloneNode(true)
+				copy.classList.add('backgroundPieceCopy')
+				copy.style.visibility = 'hidden'
+				container.appendChild(copy)
+				return copy
+			})
+		}
 		const paint = () => {
+			const world = { width, height, top: topBoundary }
 			for (const piece of movingPieces) {
 				piece.element.style.visibility = piece.active ? '' : 'hidden'
 				piece.element.style.transform = `translate3d(${piece.x}px, ${piece.y}px, 0)`
+				const offsets = piece.active && piece.shown ? wrapOffsets(piece, world) : []
+				piece.copies.forEach((copy, index) => {
+					const offset = offsets[index]
+					copy.style.visibility = offset ? '' : 'hidden'
+					if (offset) copy.style.transform = `translate3d(${piece.x + offset.x}px, ${piece.y + offset.y}px, 0)`
+				})
 			}
+		}
+		let simulation = null
+		let simulationHasCursor = false
+		const buildSimulation = () => {
+			const cursorCells = cursorRef?.current?.cells ?? null
+			simulationHasCursor = Boolean(cursorCells)
+			simulation = createBackgroundSimulation({ pieces: movingPieces, width, height, topBoundary, cursorCells })
 		}
 		const arrangeForViewport = () => {
 			for (const piece of movingPieces) piece.active = false
 			const count = backgroundPieceCount(width, height, movingPieces.length)
 			arrangePieces(movingPieces.slice(0, count), width, height, topBoundary)
+			buildSimulation()
 		}
 		const observer = new ResizeObserver(() => {
 			width = container.clientWidth
 			height = container.clientHeight
 			topBoundary = measureTopBoundary()
 			for (const [index, piece] of movingPieces.entries()) {
+				piece.shown = isShown(piece.element)
 				piece.width = piece.element.offsetWidth
 				piece.height = piece.element.offsetHeight
 				piece.cells = [...piece.element.children].map(tile => ({
@@ -123,11 +157,50 @@ function BackgroundPieces({
 		if (topObstacle) observer.observe(topObstacle)
 		let frame
 		let previousTime = null
+		let fadeTimer = 0
+		// Hide the logo (the mouse became a touch or pen). Fade it out quickly
+		// rather than letting it vanish.
+		const hideLogo = element => {
+			if (element.style.visibility !== 'visible' || fadeTimer) return
+			element.style.transition = 'opacity 150ms'
+			element.style.opacity = '0'
+			fadeTimer = setTimeout(() => {
+				fadeTimer = 0
+				element.style.visibility = 'hidden'
+				element.style.transition = ''
+				element.style.opacity = ''
+			}, 150)
+		}
 		const animate = time => {
-			const seconds = previousTime === null ? 0 : Math.min((time - previousTime) / 1000, 0.1)
+			const seconds = previousTime === null ? 0 : (time - previousTime) / 1000
 			previousTime = time
-			advancePieces(movingPieces, seconds, width, height, topBoundary)
+			const cursor = cursorRef?.current
+			// The logo's cells are measured once CursorLogo has mounted.
+			if (cursor?.cells && !simulationHasCursor) buildSimulation()
+			const bounds = container.getBoundingClientRect()
+			const pointer = cursor?.visible ? {
+				x: cursor.x - bounds.left,
+				y: cursor.y - bounds.top,
+				teleportId: cursor.teleportId,
+			} : null
+			simulation.step(seconds, pointer)
 			paint()
+			if (cursor?.element) {
+				const position = cursor.visible ? simulation.cursorPosition() : null
+				if (!position) hideLogo(cursor.element)
+				if (position) {
+					clearTimeout(fadeTimer)
+					fadeTimer = 0
+					cursor.element.style.transition = ''
+					cursor.element.style.opacity = ''
+					cursor.element.style.visibility = 'visible'
+					const left = position.x + bounds.left, top = position.y + bounds.top
+					cursor.element.style.transform = `translate3d(${left}px, ${top}px, 0)`
+					// Cut away the parts under panels and the header, so the logo slides
+					// in and out from under them (window edges cut it off by themselves).
+					cursor.element.style.clipPath = cursorClipPath(left, top, cursor.width, cursor.height)
+				}
+			}
 			frame = requestAnimationFrame(animate)
 		}
 		const syncVisibility = () => {
@@ -141,10 +214,12 @@ function BackgroundPieces({
 		document.addEventListener('visibilitychange', syncVisibility)
 		return () => {
 			cancelAnimationFrame(frame)
+			clearTimeout(fadeTimer)
+			for (const piece of movingPieces) for (const copy of piece.copies) copy.remove()
 			observer.disconnect()
 			document.removeEventListener('visibilitychange', syncVisibility)
 		}
-	}, [displayPieces, cellSize, compact, topCollisionSelector])
+	}, [displayPieces, cellSize, compact, topCollisionSelector, cursorRef])
 
 	return (
 		<div

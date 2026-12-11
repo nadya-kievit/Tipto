@@ -1,17 +1,7 @@
 const EPSILON = 1e-6
-const COLLISION_SLOP = 1e-3
 
-export function advanceAxis(position, velocity, seconds, limit) {
-	if (limit <= 0) return { position: 0, velocity }
-	const next = position + velocity * seconds
-	const phase = ((next % (2 * limit)) + 2 * limit) % (2 * limit)
-	return {
-		position: phase <= limit ? phase : 2 * limit - phase,
-		velocity: phase === 0 ? Math.abs(velocity)
-			: phase === limit ? -Math.abs(velocity)
-				: phase < limit ? velocity : -velocity,
-	}
-}
+// Shape geometry and initial placement for the background pieces. The motion
+// itself is simulated by backgroundPhysics.js.
 
 // Match CSS rotation about the centre of the unrotated grid. Only occupied
 // squares participate; holes and empty corners have no collision surface.
@@ -58,7 +48,7 @@ function tileContact(a, b) {
 	return contact
 }
 
-function geometryContact(a, b) {
+export function geometryContact(a, b) {
 	// Cheap bounds check first, then precise separating-axis tests on the tiles.
 	if (a.maxX <= b.minX || b.maxX <= a.minX || a.maxY <= b.minY || b.maxY <= a.minY) return null
 	let contact = null
@@ -73,14 +63,6 @@ function geometryContact(a, b) {
 
 export function piecesOverlap(a, b) {
 	return Boolean(geometryContact(pieceGeometry(a), pieceGeometry(b)))
-}
-
-function boundaryContact(geometry, width, height, topBoundary = 0) {
-	if (geometry.minX < -EPSILON) return { nx: 1, ny: 0 }
-	if (geometry.maxX > width + EPSILON) return { nx: -1, ny: 0 }
-	if (geometry.minY < topBoundary - EPSILON) return { nx: 0, ny: 1 }
-	if (geometry.maxY > height + EPSILON) return { nx: 0, ny: -1 }
-	return null
 }
 
 export function arrangePieces(pieces, width, height, topBoundary = 0) {
@@ -120,81 +102,5 @@ export function arrangePieces(pieces, width, height, topBoundary = 0) {
 		piece.y = best.y
 		piece.active = true
 		placed.push(best.geometry)
-	}
-}
-
-function reflect(piece, nx, ny) {
-	const toward = piece.vx * nx + piece.vy * ny
-	if (toward < 0) {
-		piece.vx -= 2 * toward * nx
-		piece.vy -= 2 * toward * ny
-	}
-}
-
-export function advancePieces(pieces, seconds, width, height, topBoundary = 0) {
-	if (seconds <= 0) return
-	const active = pieces.filter(piece => piece.active)
-	const maxSpeed = Math.max(0, ...active.map(piece => Math.hypot(piece.vx, piece.vy)))
-	const steps = Math.max(1, Math.ceil(maxSpeed * seconds / 2))
-	const dt = seconds / steps
-	const geometries = active.map(pieceGeometry)
-	for (let step = 0; step < steps; step++) {
-		for (let index = 0; index < active.length; index++) {
-			const piece = active[index]
-			const start = { x: piece.x, y: piece.y }
-			const geometryAt = fraction => pieceGeometry({ ...piece,
-				x: start.x + piece.vx * dt * fraction,
-				y: start.y + piece.vy * dt * fraction,
-			})
-			const findContact = geometry => {
-				const edge = boundaryContact(geometry, width, height, topBoundary)
-				if (edge) return edge
-				for (let other = 0; other < active.length; other++) {
-					if (other === index) continue
-					const contact = geometryContact(geometry, geometries[other])
-					if (contact) return { ...contact, other }
-				}
-				return null
-			}
-			const targetGeometry = geometryAt(1)
-			const contact = findContact(targetGeometry)
-			let fraction = 1
-			if (contact) {
-				// Approach actual contact instead of bouncing a full frame early.
-				let low = 0, high = 1
-				for (let search = 0; search < 12; search++) {
-					const mid = (low + high) / 2
-					if (findContact(geometryAt(mid))) high = mid
-					else low = mid
-				}
-				fraction = low
-			}
-			piece.x = start.x + piece.vx * dt * fraction
-			piece.y = start.y + piece.vy * dt * fraction
-			if (contact) {
-				const contactX = piece.x
-				const contactY = piece.y
-				// Leave a microscopic gap so corner contacts cannot repeat as a
-				// zero-distance reflection loop. Skip it in a tightly packed spot.
-				piece.x += contact.nx * COLLISION_SLOP
-				piece.y += contact.ny * COLLISION_SLOP
-				let settledGeometry = pieceGeometry(piece)
-				const separationBlocked = boundaryContact(settledGeometry, width, height, topBoundary)
-					|| geometries.some((otherGeometry, other) =>
-						other !== index && geometryContact(settledGeometry, otherGeometry))
-				if (separationBlocked) {
-					piece.x = contactX
-					piece.y = contactY
-					settledGeometry = pieceGeometry(piece)
-				}
-				reflect(piece, contact.nx, contact.ny)
-				if (contact.other !== undefined) {
-					reflect(active[contact.other], -contact.nx, -contact.ny)
-				}
-				geometries[index] = settledGeometry
-			} else {
-				geometries[index] = targetGeometry
-			}
-		}
 	}
 }

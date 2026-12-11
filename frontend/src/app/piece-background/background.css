@@ -48,3 +48,9 @@
 .backgroundPiecesCompact .backgroundPiece:nth-child(n + 5) {
 	display: none;
 }
+
+/* Wrap-around copies of pieces crossing an edge come after all the pieces, so
+   the rule above would hide them; only copies of shown pieces are made visible. */
+.backgroundPiecesCompact .backgroundPiece.backgroundPieceCopy {
+	display: grid;
+}

@@ -393,3 +393,126 @@ def test_lookahead_beats_the_one_move_bot():
         theirs = scores[kinds.index("bot")]
         wins += 1.0 if mine > theirs else 0.5 if mine == theirs else 0.0
     assert wins >= games * 0.5
+
+
+# ---------------------------------------------------------------- speed-ups must not change the answers
+
+def test_fast_piece_checks_agree_with_full_move_generation():
+    for seed in range(4):
+        rng = random.Random(seed)
+        state = botsim.new_state("irregular", 3, rng)
+        for _ in range(60):
+            index = state.turn
+            names = {p[0] for p in state.players[index].pieces if not p[3]}
+            slow = {piece[0] for piece, _ in bots.generate_moves(state, index)}
+            assert set(bots.fitting_names(state, index, names)) == slow
+            for other in range(len(state.players)):
+                assert bots.has_move(state, other) == (next(bots.generate_moves(state, other), None) is not None)
+            move = bots.choose_move(state, index, None, rng)
+            if move is None:
+                state.players[index].out = True
+                botsearch._advance(state)
+                if all(p.out for p in state.players):
+                    break
+                continue
+            bots.apply_move(state, index, move[0], move[1], rng)
+
+
+def test_ranking_without_exposure_is_still_a_legal_ranking():
+    state = midgame_state()
+    index = state.turn
+    legal = {(piece[0], mask) for piece, mask in bots.generate_moves(state, index)}
+    ranked, _ = bots.rank_moves(state, index, None, random.Random(1), heavy_keep=6, exposure=False)
+    assert ranked and all((piece[0], mask) in legal for _, piece, mask in ranked)
+
+
+def test_lookahead_reports_what_it_looked_at():
+    state = midgame_state()
+    info = {}
+    move = botsearch.search_move(state, state.turn, None, random.Random(1), 0.5, info)
+    assert move is not None
+    assert info["path"] in {"two rounds", "three rounds", "one round", "endgame solved", "kill", "only move"}
+    assert info["seconds"] >= 0
+    assert info["rulebook"] and all(set(entry) == {"piece", "cells", "total"} for entry in info["rulebook"])
+    if info["path"] in {"two rounds", "three rounds", "one round"}:
+        assert info["candidates"]
+        assert any(entry["oneRound"] is not None for entry in info["candidates"])
+
+
+def test_position_score_counts_pieces_that_still_have_a_home(monkeypatch):
+    state = midgame_state(players=2, stage=20)
+    me = 0
+    stuck = botsearch.clone_state(state)
+    stuck.occ = stuck.geo.playable  # nothing fits anywhere
+    assert botsearch._potential_share(stuck, me) == 0.0
+    assert botsearch._potential_share(state, me) > 0.0
+
+    weights = bots.DEFAULT_WEIGHTS
+    monkeypatch.setattr(botsearch, "EVAL_POTENTIAL", True)
+    with_term = botsearch.evaluate(state, me, weights)
+    monkeypatch.setattr(botsearch, "EVAL_POTENTIAL", False)
+    without_term = botsearch.evaluate(state, me, weights)
+    expected = weights["potential_kept"] * (
+        botsearch._potential_share(state, me) - botsearch._potential_share(state, 1)
+    )
+    assert abs((with_term - without_term) - expected) < 1e-9
+
+
+def test_territory_part_of_the_position_score_fades_as_the_board_fills(monkeypatch):
+    monkeypatch.setattr(botsearch, "EVAL_TERRITORY", "fade")
+    state = midgame_state(players=2, stage=20)
+    weights = bots.DEFAULT_WEIGHTS
+    no_territory = {**weights, "territory": 0}
+    assert botsearch.evaluate(state, 0, weights) != botsearch.evaluate(state, 0, no_territory)
+    full = botsearch.clone_state(state)
+    full.occ = full.geo.playable  # nothing empty: territory is worth nothing any more
+    assert botsearch.evaluate(full, 0, weights) == botsearch.evaluate(full, 0, no_territory)
+
+
+def test_empty_regions_are_split_into_touching_groups():
+    state = midgame_state(players=2, stage=0)
+    regions = botsearch._regions(state.geo.playable & ~state.occ, state.geo.stride)
+    assert sum(region.bit_count() for region in regions) == (state.geo.playable & ~state.occ).bit_count()
+    assert all(a & b == 0 for i, a in enumerate(regions) for b in regions[i + 1:])
+
+
+def _late_position(low, high, seed=3):
+    """Play a quick bot game until all players together have between ``low`` and ``high`` legal moves."""
+    rng = random.Random(seed)
+    state = botsim.new_state("square", 2, rng)
+    while not all(p.out for p in state.players):
+        index = state.turn
+        move = bots.choose_move(state, index, None, rng)
+        if move is None:
+            state.players[index].out = True
+            state.turn = (index + 1) % len(state.players)
+            continue
+        bots.apply_move(state, index, move[0], move[1], rng)
+        total = botsearch._count_moves(state, high)
+        if low <= total <= high and not state.players[state.turn].out:
+            return state
+    return None
+
+
+def test_endgame_solver_leaves_the_position_it_was_given_untouched():
+    state = _late_position(10, 30)
+    assert state is not None
+    index = state.turn
+    before = botsearch._signature(state)
+    scores = [p.score for p in state.players]
+    ordered = [(piece[0], mask) for piece, mask in bots.generate_moves(state, index)]
+    assert botsearch.solve_endgame(state, index, ordered, time.monotonic() + 20) is not None
+    assert botsearch._signature(state) == before
+    assert [p.score for p in state.players] == scores
+
+
+def test_late_positions_get_a_legal_move_after_look_then_solve():
+    state = _late_position(botsearch.ENDGAME_MAX_MOVES + 1, botsearch.ENDGAME_LATE_MOVES)
+    if state is None:
+        pytest.skip("no position in that range in this game")
+    index = state.turn
+    info = {}
+    move = botsearch.search_move(state, index, None, random.Random(1), 4.0, info)
+    legal = {(piece[0], mask) for piece, mask in bots.generate_moves(state, index)}
+    assert move in legal
+    assert info["path"] in {"endgame solved", "three rounds", "two rounds", "one round"}

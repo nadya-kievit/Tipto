@@ -3,6 +3,7 @@ import HomeScreen from '../screens/home/HomeScreen'
 import LobbyScreen from '../screens/lobby/LobbyScreen'
 import GameScreen from '../screens/game/GameScreen'
 import BackgroundPieces from './piece-background/BackgroundPieces'
+import CursorLogo from './piece-background/CursorLogo'
 import { createGame, wakeGameServer } from '../services/api'
 import { prepareSoundEffects } from '../services/soundEffects'
 import { createRoomNavigation } from './roomNavigation'
@@ -47,6 +48,7 @@ function App() {
 	const enteringRef = useRef(false)
 	const navigationRef = useRef(null)
 	const leaveHandlerRef = useRef(null)
+	const cursorRef = useRef(null)
 	const route = getRouteFromPath(path)
 	const hasGameSession = route.screen === 'game' && Boolean(localStorage.getItem(`tipto-player-${route.gameId}`))
 
@@ -127,8 +129,9 @@ function App() {
 	if (phoneMode === 'landscape') return <PhoneRotateOverlay />
 
 	return (
-		<div className="pregameShell">
-			<BackgroundPieces className="pregameBackground" topCollisionSelector={route.screen === 'lobby' ? '.appHeader' : undefined} />
+		<div className={`pregameShell${route.screen !== 'game' ? ' pregameCursorEnabled' : ''}`}>
+			<BackgroundPieces className="pregameBackground" topCollisionSelector={route.screen === 'lobby' ? '.appHeader' : undefined} cursorRef={cursorRef} />
+			{route.screen !== 'game' && <CursorLogo cursorRef={cursorRef} />}
 			
 			{!hasGameSession && route.screen === 'home' ? (
 				<HomeScreen
