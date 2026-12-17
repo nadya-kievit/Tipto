@@ -461,7 +461,11 @@ SCOUT_SAMPLE = 70      # how many anchor cells a Scout is tried at (it can go al
 MAX_SIZE = 5           # largest piece, used to scale Points
 NEW_OPTIONS_FULL = 8   # net spots that earn a full S3 score
 TERRITORY_FULL = 0.05  # share shift that earns a full S4 score
-SAFE_SPOTS = 2         # H2: spots the bot insists on keeping (1 when its Scout is still in hand)
+KILL_ALONE_ONLY = True # H1 applies only when exactly one opponent is still in the game (1v1)
+SCOUT_GATE = 2         # H3: the Scout is considered when the bot has at most this many spots
+SAFE_SPOTS = 2         # H2 (spot count, used for predicting opponents): spots to keep (1 when the Scout is still in hand)
+SAFETY = "danger"      # H2 for the bot's own choice: "danger" (no move may be killable by one reply), "count" or "both"
+DANGER_CHECK = 16      # how many of the best moves are checked for danger
 TIE_STEP = 0.5         # totals are rounded to this before ties are broken at random
 
 
@@ -556,6 +560,42 @@ def _opponent_has_no_move_after(state, index, mask):
         state.occ = saved
 
 
+def _demote_killable(state, index, scored, after_spots, rivals, scout_in_hand):
+    """Rule H2: move to the back of the list every move after which one opponent move could leave me
+    without any spot (so without a move): I would be out of the game for good.
+
+    Only the best DANGER_CHECK moves are checked.  Moves are never removed, so a position where every
+    move is risky still gets an answer.  Holding the Scout makes me safe (it can go anywhere).
+    """
+    opponent_masks = None
+    safe, risky = [], []
+    for position, entry in enumerate(scored):
+        if position >= DANGER_CHECK:
+            safe.append(entry)
+            continue
+        _, piece, mask = entry
+        spots = after_spots.get((piece[0], mask), 0)
+        if scout_in_hand and piece[2] != "scout":
+            safe.append(entry)
+            continue
+        count = spots.bit_count()
+        if count > MAX_SIZE:
+            safe.append(entry)
+            continue
+        if count == 0:
+            risky.append(entry)
+            continue
+        if opponent_masks is None:
+            opponent_masks = [
+                m for j in rivals for _, m in generate_moves(state, j)
+            ]
+        if any(not (m & mask) and not (spots & ~m) for m in opponent_masks):
+            risky.append(entry)
+        else:
+            safe.append(entry)
+    return safe + risky if safe else scored
+
+
 def choose_move(state, index, weights=None, rng=random):
     """Pick (piece_name, mask) for the player, or None when there is no legal move."""
     ranked, _ = rank_moves(state, index, weights, rng)
@@ -567,13 +607,15 @@ def choose_move(state, index, weights=None, rng=random):
     return piece[0], mask
 
 
-def rank_moves(state, index, weights=None, rng=random, heavy_keep=HEAVY_KEEP, exposure=True):
+def rank_moves(state, index, weights=None, rng=random, heavy_keep=HEAVY_KEEP, exposure=True, scouts="gate"):
     """Score the player's moves with the rulebook.
 
     Returns ``(ranked, killed)``: ``ranked`` is a list of ``(total, piece, mask)`` sorted best first
     (empty when there is no legal move) and ``killed`` says the list holds only moves that eliminate
     an opponent (rule H1).  ``exposure=False`` skips the Exposed-spots criterion (S9, treated as 0),
     which saves about half the time; the lookahead uses it when predicting opponents.
+    ``scouts``: "gate" (Scout moves only when rule H3 opens the gate), "also" (Scout moves are always
+    ranked with the rest) or "only" (rank just the Scout's moves).
     """
     weights = weights or DEFAULT_WEIGHTS
     ps = state.players[index]
@@ -597,8 +639,10 @@ def rank_moves(state, index, weights=None, rng=random, heavy_keep=HEAVY_KEEP, ex
 
     # ---- candidates: every legal non-Scout move, plus Scout moves only when H3 opens the gate
     non_scout = _non_scout_names(ps)
-    candidates = list(generate_moves(state, index, non_scout))
-    gate_open = started and n_before <= 2
+    candidates = list(generate_moves(state, index, non_scout)) if scouts != "only" else []
+    gate_open = started and n_before <= SCOUT_GATE
+    if scouts in ("also", "only") and started:
+        gate_open = True
     scout_moves = []
     if scout_in_hand and (gate_open or not candidates or only_piece_left):
         scout_names = {p[0] for p in remaining if p[2] == "scout"}
@@ -697,8 +741,11 @@ def rank_moves(state, index, weights=None, rng=random, heavy_keep=HEAVY_KEEP, ex
             kills.append(entry)
 
     # ---- hard rules
-    if kills:
+    kill_rule = bool(kills) and (len(rivals) == 1 or not KILL_ALONE_ONLY)
+    if kill_rule:
         pool = kills
+    elif exposure and SAFETY == "danger":
+        pool = cheap
     else:
         floor = 1 if scout_in_hand else SAFE_SPOTS
         safe = [entry for entry in cheap if entry[4] >= floor or len(remaining) == 1 and entry[1] is remaining[0]]
@@ -710,7 +757,9 @@ def rank_moves(state, index, weights=None, rng=random, heavy_keep=HEAVY_KEEP, ex
     # ---- heavy criteria for the finalists: S4, S5, S7
     rival_sources_after = [rival_spots[i] for i in rivals]
     scored = []
+    after_spots = {}
     for total, piece, mask, spots_after, _, _ in finalists:
+        after_spots[(piece[0], mask)] = spots_after
         free_after_all = all_free & ~mask
         counts = voronoi(
             stride, free_after_all, [spots_after] + [spots & ~mask for spots in rival_sources_after]
@@ -724,7 +773,9 @@ def rank_moves(state, index, weights=None, rng=random, heavy_keep=HEAVY_KEEP, ex
         scored.append((final, piece, mask))
 
     scored.sort(key=lambda item: item[0], reverse=True)
-    return scored, bool(kills)
+    if exposure and SAFETY in ("danger", "both") and len(remaining) > 1 and not kill_rule:
+        scored = _demote_killable(state, index, scored, after_spots, rivals, scout_in_hand)
+    return scored, kill_rule
 
 
 def random_move(state, index, rng=random):

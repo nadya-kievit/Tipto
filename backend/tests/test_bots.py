@@ -516,3 +516,62 @@ def test_late_positions_get_a_legal_move_after_look_then_solve():
     legal = {(piece[0], mask) for piece, mask in bots.generate_moves(state, index)}
     assert move in legal
     assert info["path"] in {"endgame solved", "three rounds", "two rounds", "one round"}
+
+
+def test_elimination_rule_only_applies_when_one_opponent_is_left():
+    rng = random.Random(5)
+    state = botsim.new_state("square", 3, rng)
+    checked = 0
+    for _ in range(60):
+        index = state.turn
+        if state.players[index].out:
+            break
+        ranked, killed = bots.rank_moves(state, index, None, rng)
+        if not ranked:
+            state.players[index].out = True
+            state.turn = (index + 1) % 3
+            continue
+        rivals = [i for i, p in enumerate(state.players) if i != index and not p.out]
+        if len(rivals) > 1:
+            assert killed is False
+            checked += 1
+        move = bots.choose_move(state, index, None, rng)
+        bots.apply_move(state, index, move[0], move[1], rng)
+    assert checked > 20
+
+
+def test_moves_that_one_reply_could_kill_go_to_the_back():
+    rng = random.Random(7)
+    state = botsim.new_state("square", 2, rng)
+    me, rival = 0, 1
+    rival_start = 1 << state.players[rival].start
+    pieces = [p for p in state.players[me].pieces if p[2] != "scout"][:2]
+    far = 0
+    for cell in range(state.geo.playable.bit_count() * 3):
+        bit = 1 << cell
+        if bit & state.geo.playable and bit != rival_start and far.bit_count() < 8:
+            far |= bit
+    # entry 0 leaves me only the rival's start square as a spot (they can take it); entry 1 leaves me many
+    scored = [(10.0, pieces[0], 1), (5.0, pieces[1], 2)]
+    after = {(pieces[0][0], 1): rival_start, (pieces[1][0], 2): far}
+    for p in state.players[me].pieces:
+        if p[2] == "scout":
+            p[3] = True      # no Scout in hand, so the check applies
+    result = bots._demote_killable(state, me, scored, after, [rival], False)
+    assert [item[1][0] for item in result] == [pieces[1][0], pieces[0][0]]
+
+
+def test_best_scout_placements_are_looked_at_when_the_scout_is_in_hand():
+    rng = random.Random(9)
+    state = botsim.new_state("square", 2, rng)
+    for _ in range(6):
+        index = state.turn
+        move = bots.choose_move(state, index, None, rng)
+        bots.apply_move(state, index, move[0], move[1], rng)
+    index = state.turn
+    scout = next(p[0] for p in state.players[index].pieces if p[2] == "scout")
+    assert not next(p for p in state.players[index].pieces if p[0] == scout)[3]
+    info = {}
+    move = botsearch.search_move(state, index, None, random.Random(1), 3.0, info)
+    assert move is not None
+    assert any(item["piece"] == scout for item in info["candidates"])

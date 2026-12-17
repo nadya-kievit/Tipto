@@ -290,6 +290,7 @@ function LobbyScreen({ gameId, onLeave, onStarted, onRemoved, onRegisterLeave })
 				onLeave={leaveRoom} 
 				leaveDisabled={leaving || starting} 
 				onCopyError={setError} 
+				playerColor={me?.color}
 			/>
 
 			<main className="lobbyPage">

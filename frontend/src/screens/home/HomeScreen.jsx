@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { OTPInput } from 'input-otp'
+import HowToPlay from '../howToPlay/HowToPlay'
 import './home.css'
 
 function HomeScreen({ onEnterGame, onConfigureGame, actionError = '', enteringAction = null}) {
@@ -12,6 +13,7 @@ function HomeScreen({ onEnterGame, onConfigureGame, actionError = '', enteringAc
 	
 	return (
 		<div className="homeScreen">
+			<HowToPlay floating />
 
 			<h1 className="homeLogo">
 				<span className="homeLogoMark"><i/><i/><i/></span>

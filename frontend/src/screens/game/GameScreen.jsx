@@ -591,6 +591,7 @@ function GameScreen({ gameId, onLeaveGame, onNewGame, onNeedsColor, onRegisterLe
 				gameId={gameId}
 				leaveDisabled={isQuitting}
 				onCopyError={setLastMessage}
+				playerColor={me?.color}
 				onLeave={handleQuit}
 			>
 				<TurnBanner

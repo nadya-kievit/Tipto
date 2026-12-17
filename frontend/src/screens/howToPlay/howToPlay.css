@@ -1,0 +1,1150 @@
+/* ---------- Header button ---------- */
+
+.appHeader.appHeader .headerHelp {
+	position: relative;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	height: 39px;
+	padding: 0 13px;
+	border: 1px solid var(--border-strong);
+	border-radius: 4px;
+	background: var(--surface-raised);
+	font-weight: 600;
+	white-space: nowrap;
+	transition: background 140ms;
+}
+
+.appHeader.appHeader .headerHelp:hover {
+	background: color-mix(in srgb, var(--surface-raised) 82%, white);
+}
+
+.appHeader.appHeader .headerHelp svg {
+	width: 18px;
+	height: 18px;
+	stroke-width: 1.5;
+	flex: none;
+}
+
+.appHeader.appHeader .headerHelp.compact {
+	width: 39px;
+	padding: 0;
+}
+
+.headerHelp.compact .headerHelpLabel {
+	display: none;
+}
+
+/* Until it has been opened once: a small pulsing dot. */
+.headerHelp[data-new]::after {
+	content: '';
+	position: absolute;
+	top: -4px;
+	right: -4px;
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	background: #14B8A6;
+	box-shadow: 0 0 0 0 rgb(20 184 166 / 0.6);
+	animation: headerHelpPulse 1.8s ease-out infinite;
+}
+
+@keyframes headerHelpPulse {
+	0% { box-shadow: 0 0 0 0 rgb(20 184 166 / 0.55); }
+	70%, 100% { box-shadow: 0 0 0 9px rgb(20 184 166 / 0); }
+}
+
+/* The home page has no header: the same button, pinned to the top-right corner. */
+.headerHelp.floating {
+	position: fixed;
+	top: 16px;
+	right: 16px;
+	z-index: 5;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	height: 39px;
+	padding: 0 13px;
+	border: 1px solid #3a4154;
+	border-radius: 4px;
+	background: #252a36;
+	box-shadow: none;
+	color: #EDEFF5;
+	font: 600 14px/1 'DM Sans', system-ui, sans-serif;
+	white-space: nowrap;
+	transition: background 140ms;
+}
+
+.headerHelp.floating:hover {
+	background: color-mix(in srgb, #252a36 82%, white);
+}
+
+.headerHelp.floating svg {
+	width: 18px;
+	height: 18px;
+	stroke-width: 1.5;
+	flex: none;
+}
+
+/* The phone game has its own menu instead of the header: a full-width row there. */
+.phoneGame .menu .helpBtn {
+	width: 100%;
+	height: 38px;
+	margin-top: 14px;
+	font-size: 14px;
+	font-weight: 600;
+}
+
+@media (max-width: 900px) {
+	.headerHelp.floating {
+		width: 39px;
+		padding: 0;
+	}
+}
+
+@media (max-width: 900px) {
+	.appHeader.appHeader .headerHelp {
+		width: 39px;
+		padding: 0;
+	}
+
+	.headerHelpLabel {
+		display: none;
+	}
+}
+
+/* ---------- Dialog ---------- */
+
+.howToPlayDialog {
+	--page: #161922;
+	--surface: #1d212b;
+	--surface-raised: #252a36;
+	--border: #2f3545;
+	--border-strong: #3a4154;
+	--text: #EDEFF5;
+	--text-soft: #C9CDD9;
+	--muted: #9AA1B5;
+	--accent: #14B8A6;
+	--on-accent: #04201c;
+	--step-duration: 3.6s;
+	box-sizing: border-box;
+	width: min(580px, calc(100vw - 32px));
+	max-height: calc(100dvh - 32px);
+	padding: 0;
+	overflow: hidden;
+	flex-direction: column;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	background: var(--surface);
+	color: var(--text);
+	font: 16px/1.4 'DM Sans', system-ui, sans-serif;
+	box-shadow: 0 24px 70px rgb(0 0 0 / 0.55);
+}
+
+.howToPlayDialog * {
+	box-sizing: border-box;
+}
+
+.howToPlayDialog[open] {
+	display: flex;
+	height: min(800px, calc(100dvh - 32px));
+	animation: howToPlayIn 180ms ease-out;
+}
+
+.howToPlayDialog::backdrop {
+	background: rgb(8 9 13 / 0.66);
+	backdrop-filter: blur(2px);
+}
+
+@keyframes howToPlayIn {
+	from { opacity: 0; transform: translateY(8px) scale(0.98); }
+}
+
+.howToPlayDialog button {
+	font: inherit;
+	color: inherit;
+	box-shadow: none;
+	cursor: pointer;
+}
+
+.howToPlayDialog button:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+.howToPlayDialog svg {
+	width: 18px;
+	height: 18px;
+	stroke-width: 1.75;
+	flex: none;
+}
+
+.howToPlayTop {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	flex: none;
+	padding: 14px 14px 10px 22px;
+}
+
+.howToPlayEyebrow {
+	margin: 0;
+	color: var(--muted);
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 1.2px;
+	text-transform: uppercase;
+}
+
+.howToPlayCount {
+	margin-left: auto;
+	color: var(--muted);
+	font: 12px 'JetBrains Mono', monospace;
+}
+
+.howToPlayDialog .howToPlayClose {
+	margin-left: auto;
+	display: grid;
+	place-items: center;
+	width: 34px;
+	height: 34px;
+	padding: 0;
+	border: 0;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--muted);
+}
+
+.howToPlayDialog .howToPlayClose:hover {
+	background: var(--surface-raised);
+	color: var(--text);
+}
+
+/* ---------- Illustration ---------- */
+
+.howToPlayBoard {
+	--board-cell-size: 28px;
+	--board-gap-size: 2px;
+	--board-frame-size: 1px;
+	--board-pad-size: 8px;
+}
+
+.howToPlayBoard .gameBoardTile[data-start="true"] {
+	background: color-mix(in srgb, var(--tile-start-color) 30%, var(--cell));
+	box-shadow: inset 0 0 0 2px var(--tile-start-color);
+	animation: howToPlayStart 1.6s ease-in-out infinite;
+}
+
+@keyframes howToPlayStart {
+	50% { background: color-mix(in srgb, var(--tile-start-color) 55%, var(--cell)); }
+}
+
+/* The piece being placed: slides in from `--from-row/col` cells away, lands,
+   holds, then fades and repeats. A rejected piece shakes and slides back out. */
+.howToPlayGhost {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+	animation: howToPlayGhost var(--step-duration) ease-in-out infinite;
+}
+
+.howToPlayGhost .howToPlayGhostTile {
+	position: absolute;
+}
+
+@keyframes howToPlayGhost {
+	0% {
+		opacity: 0;
+		transform: translate(
+			calc(var(--from-col) * (var(--board-cell-size) + var(--board-gap))),
+			calc(var(--from-row) * (var(--board-cell-size) + var(--board-gap))));
+	}
+	12% { opacity: 0.8; }
+	40% { opacity: 0.8; transform: none; }
+	46% { opacity: 1; transform: none; }
+	86% { opacity: 1; transform: none; }
+	100% { opacity: 0; transform: none; }
+}
+
+.howToPlayGhost.rejected {
+	animation-name: howToPlayGhostRejected;
+}
+
+.howToPlayGhost.rejected .howToPlayGhostTile {
+	animation: howToPlayRejectedTint var(--step-duration) ease-in-out infinite;
+}
+
+@keyframes howToPlayGhostRejected {
+	0% {
+		opacity: 0;
+		transform: translate(
+			calc(var(--from-col) * (var(--board-cell-size) + var(--board-gap))),
+			calc(var(--from-row) * (var(--board-cell-size) + var(--board-gap))));
+	}
+	12% { opacity: 0.8; }
+	40% { opacity: 0.8; transform: none; }
+	44% { transform: translateX(-4px); }
+	48% { transform: translateX(4px); }
+	52% { transform: translateX(-3px); }
+	56% { transform: none; opacity: 0.8; }
+	76% { opacity: 0.8; transform: none; }
+	92%, 100% {
+		opacity: 0;
+		transform: translate(
+			calc(var(--from-col) * (var(--board-cell-size) + var(--board-gap))),
+			calc(var(--from-row) * (var(--board-cell-size) + var(--board-gap))));
+	}
+}
+
+@keyframes howToPlayRejectedTint {
+	0%, 40% { box-shadow: inset 0 0 0 0 transparent; }
+	44%, 76% { box-shadow: inset 0 0 0 2px #F87171; }
+}
+
+/* ✓ / ✗ badges, on a cell's corner or side; they appear once the piece lands. */
+.howToPlayMark {
+	--mark-x: 0px;
+	--mark-y: 0px;
+	position: absolute;
+	left: calc(var(--board-pad) + var(--board-frame) + var(--mark-col) * (var(--board-cell-size) + var(--board-gap)) + var(--mark-x));
+	top: calc(var(--board-pad) + var(--board-frame) + var(--mark-row) * (var(--board-cell-size) + var(--board-gap)) + var(--mark-y));
+	z-index: 2;
+	display: grid;
+	place-items: center;
+	width: 20px;
+	height: 20px;
+	border-radius: 50%;
+	color: #fff;
+	translate: -50% -50%;
+	animation: howToPlayMark var(--step-duration) ease-out infinite;
+}
+
+.howToPlayMark svg {
+	width: 13px;
+	height: 13px;
+	stroke-width: 3;
+}
+
+.howToPlayMark.yes {
+	background: #16A34A;
+	box-shadow: 0 0 0 3px rgb(22 163 74 / 0.3);
+}
+
+.howToPlayMark.no {
+	background: #DC2626;
+	box-shadow: 0 0 0 3px rgb(220 38 38 / 0.3);
+}
+
+.howToPlayMark[data-at="bottomLeft"] {
+	--mark-y: calc(var(--board-cell-size) + var(--board-gap) / 2);
+	--mark-x: calc(var(--board-gap) / -2);
+}
+
+.howToPlayMark[data-at="bottom"] {
+	--mark-y: calc(var(--board-cell-size) + var(--board-gap) / 2);
+	--mark-x: calc(var(--board-cell-size) / 2);
+}
+
+@keyframes howToPlayMark {
+	0%, 42% { opacity: 0; scale: 0.4; }
+	50% { opacity: 1; scale: 1.15; }
+	56%, 86% { opacity: 1; scale: 1; }
+	100% { opacity: 0; scale: 1; }
+}
+
+.howToPlayLegend,
+.howToPlayScores {
+	display: flex;
+	justify-content: center;
+	gap: 16px;
+	color: var(--text-soft);
+	font-size: 13px;
+}
+
+.howToPlayLegend span,
+.howToPlayScores span {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+}
+
+.howToPlayLegend .howToPlayLegendTile {
+	--board-cell-size: 16px;
+	--board-radius: 1px;
+	--board-bevel: 1px;
+	--board-outline: 2px;
+	--board-stripe: 1px;
+	--board-repeat: 4px;
+	--cell: var(--board-cell-color);
+	--stripe: var(--board-stripe-color);
+}
+
+.howToPlayScores {
+	font: 700 13px 'JetBrains Mono', monospace;
+}
+
+.howToPlayScores i {
+	width: 12px;
+	height: 12px;
+	border-radius: 2px;
+	background: var(--score-colour);
+}
+
+.howToPlayScores .leader {
+	padding: 3px 8px;
+	border: 1px solid color-mix(in srgb, var(--score-colour) 60%, transparent);
+	border-radius: 4px;
+	background: color-mix(in srgb, var(--score-colour) 14%, transparent);
+	color: var(--text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.howToPlayGhost,
+	.howToPlayGhost .howToPlayGhostTile,
+	.howToPlayMark,
+	.howToPlayBoard .gameBoardTile[data-start="true"],
+	.headerHelp[data-new]::after {
+		animation: none !important;
+	}
+}
+
+/* Phones: make room in the header for the extra button. The Menu button shows
+   just its icon, like the other header buttons do at this size. */
+@media (max-width: 560px) {
+	.appHeader.appHeader .headerMenuToggle {
+		width: 39px;
+		padding: 0;
+		gap: 0;
+		font-size: 0;
+	}
+}
+
+/* ---------- Dialog body and figures ---------- */
+
+.howToPlayBody {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-color: var(--border-strong) transparent;
+}
+
+.howToPlayBoard {
+	--board-cell-size: 28px;
+	--board-gap-size: 2px;
+	--board-frame-size: 1px;
+	--board-pad-size: 8px;
+}
+
+/* ---------- Rules page ---------- */
+
+.rulesPage {
+	display: grid;
+	gap: 28px;
+	padding: 2px 22px 14px;
+}
+
+.rulesLead {
+	margin: 0;
+	color: var(--text-soft);
+	font-size: 16px;
+	line-height: 1.55;
+}
+
+.rulesSection {
+	display: grid;
+	gap: 12px;
+}
+
+.rulesSection h3 {
+	margin: 0;
+	font: 700 20px/1.2 'Space Grotesk', sans-serif;
+}
+
+.rulesSection p,
+.rulesSection li {
+	margin: 0;
+	color: var(--text-soft);
+	font-size: 15px;
+	line-height: 1.55;
+}
+
+.rulesSection b {
+	color: var(--text);
+	font-weight: 600;
+}
+
+.rulesSection em {
+	color: var(--text);
+	font-style: normal;
+	font-weight: 500;
+}
+
+.rulesList {
+	display: grid;
+	gap: 12px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.rulesList li {
+	display: flex;
+	gap: 12px;
+	align-items: flex-start;
+}
+
+.rulesList li > svg {
+	flex: none;
+	width: 30px;
+	height: 30px;
+	padding: 6px;
+	border-radius: 6px;
+	background: var(--surface-raised);
+	color: var(--accent);
+	stroke-width: 1.75;
+}
+
+.rulesSwatch {
+	--board-cell-size: 30px;
+	--board-radius: 4px;
+	--board-bevel: 1px;
+	--board-outline: 3px;
+	--board-stripe: 2px;
+	--board-repeat: 6px;
+	--cell: var(--board-cell-color);
+	--stripe: var(--board-stripe-color);
+	flex: none;
+	width: 30px;
+	height: 30px;
+	border-radius: 4px;
+	background: #0077ee;
+}
+
+.rulesSwatch[data-ability="connector"] {
+	background: repeating-linear-gradient(135deg, var(--stripe) 0 2px, transparent 2px 6px), #0077ee;
+}
+
+.rulesSwatch[data-ability="scout"] {
+	background: color-mix(in srgb, #0077ee 16%, var(--board-cell-color));
+	box-shadow: inset 0 0 0 3px #0077ee;
+}
+
+.rulesSteps {
+	display: grid;
+	gap: 8px;
+	margin: 0;
+	padding: 0;
+	counter-reset: rule;
+	list-style: none;
+}
+
+.rulesSteps li {
+	position: relative;
+	padding-left: 36px;
+	counter-increment: rule;
+}
+
+.rulesSteps li::before {
+	content: counter(rule);
+	position: absolute;
+	left: 0;
+	top: 1px;
+	display: grid;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+	border-radius: 50%;
+	background: var(--surface-raised);
+	color: var(--accent);
+	font: 700 12px 'JetBrains Mono', monospace;
+}
+
+.rulesNote {
+	padding: 10px 12px;
+	border-left: 3px solid var(--border-strong);
+	background: var(--surface-raised);
+	border-radius: 0 4px 4px 0;
+}
+
+.rulesSplit {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 18px;
+}
+
+.rulesFigures {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 12px;
+}
+
+.rulesFigure {
+	display: grid;
+	gap: 6px;
+	margin: 0;
+}
+
+.rulesFigure figcaption {
+	color: var(--muted);
+	font-size: 12px;
+	text-align: center;
+}
+
+.rulesFigureFrame {
+	display: grid;
+	justify-items: center;
+	align-content: center;
+	gap: 10px;
+	padding: 10px;
+	overflow: hidden;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background:
+		radial-gradient(circle at 50% 40%, rgb(20 184 166 / 0.07), transparent 65%),
+		var(--page);
+}
+
+.rulesFigureFrame .howToPlayBoard {
+	--board-cell-size: 21px;
+	--board-pad-size: 6px;
+}
+
+.rulesFigureFrame .howToPlayMark {
+	width: 17px;
+	height: 17px;
+}
+
+.rulesFigureFrame .howToPlayMark svg {
+	width: 11px;
+	height: 11px;
+}
+
+.rulesControls {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 12px;
+}
+
+.rulesControls > div {
+	padding: 12px 14px;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background: var(--surface-raised);
+}
+
+.rulesControls h4 {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 0 0 8px;
+	font-size: 14px;
+}
+
+.rulesControls h4 svg {
+	width: 16px;
+	height: 16px;
+	color: var(--accent);
+}
+
+.rulesControls dl {
+	display: grid;
+	grid-template-columns: auto 1fr;
+	gap: 6px 14px;
+	margin: 0;
+	font-size: 14px;
+}
+
+.rulesControls dt {
+	color: var(--muted);
+}
+
+.rulesControls dd {
+	margin: 0;
+	color: var(--text);
+}
+
+.rulesControls kbd {
+	display: inline-block;
+	min-width: 22px;
+	padding: 1px 5px;
+	border: 1px solid var(--border-strong);
+	border-radius: 4px;
+	background: var(--surface);
+	font: 12px 'JetBrains Mono', monospace;
+	text-align: center;
+}
+
+.rulesEnd {
+	display: grid;
+	gap: 10px;
+	justify-items: center;
+}
+
+.rulesEnd > svg {
+	color: var(--accent);
+}
+
+@keyframes howToPlayCoachIn {
+	from { opacity: 0; transform: translateY(4px); }
+}
+
+/* ---------- Phones: full screen ---------- */
+
+@media (max-width: 640px) {
+	.howToPlayDialog[open] {
+		width: 100%;
+		max-width: 100%;
+		height: 100dvh;
+		max-height: 100dvh;
+		margin: 0;
+		border: 0;
+		border-radius: 0;
+		padding-bottom: env(safe-area-inset-bottom);
+	}
+
+	.howToPlayDialog[open] {
+		animation: howToPlaySheetIn 220ms ease-out;
+	}
+
+	@keyframes howToPlaySheetIn {
+		from { transform: translateY(40px); opacity: 0; }
+	}
+
+	.howToPlayTop {
+		padding: 10px 10px 8px 16px;
+	}
+
+	.rulesPage {
+		padding: 2px 16px 28px;
+	}
+
+	.rulesSplit,
+	.rulesControls {
+		grid-template-columns: 1fr;
+	}
+
+	.rulesFigures {
+		grid-template-columns: 1fr 1fr;
+		gap: 8px;
+	}
+
+	.rulesFigureFrame .howToPlayBoard {
+		--board-cell-size: 17px;
+		--board-pad-size: 5px;
+	}
+
+	.rulesFigure .rulesFigureFrame {
+		padding: 8px 4px;
+	}
+}
+
+/* Gameplay: plain lines, and the boards sit straight on the panel. */
+.rulesSteps li {
+	padding-left: 0;
+}
+
+.rulesSteps li::before {
+	content: none;
+}
+
+.rulesFigureFrame {
+	padding: 0;
+	border: 0;
+	background: none;
+}
+
+.rulesFigure .howToPlayBoard.gameBoardSurface {
+	background: none;
+	box-shadow: none;
+}
+
+.rulesControls {
+	grid-template-columns: 1fr;
+}
+
+/* Gameplay rules: the text on the left, its animation on the right. */
+.rulesRules {
+	display: grid;
+	gap: 14px;
+}
+
+.rulesRule {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	align-items: center;
+	gap: 18px;
+}
+
+.rulesRule .rulesFigureFrame .howToPlayBoard {
+	--board-cell-size: 20px;
+	--board-pad-size: 4px;
+}
+
+.rulesRule .howToPlayMark {
+	width: 15px;
+	height: 15px;
+}
+
+.rulesRule .howToPlayMark svg {
+	width: 10px;
+	height: 10px;
+}
+
+@media (max-width: 640px) {
+	.rulesRule {
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: 12px;
+	}
+
+	.rulesRule .rulesFigureFrame .howToPlayBoard {
+		--board-cell-size: 17px;
+		--board-pad-size: 3px;
+	}
+}
+
+/* ---------- Rule deck ---------- */
+
+.ruleDeck {
+	--s: 52px;
+	position: relative;
+	height: 158px;
+	border-radius: 6px;
+	outline-offset: 6px;
+	user-select: none;
+	touch-action: pan-y;
+}
+
+/* Every card is the same size and sits at a fixed offset; only the stacking changes.
+   Cards after the open one show the end of their content, cards before it the start. */
+.ruleCard {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: calc(var(--i) * var(--s));
+	width: calc(100% - (var(--n) - 1) * var(--s));
+	z-index: var(--z);
+	overflow: hidden;
+	border: 1px solid var(--border-strong);
+	border-radius: 6px;
+	background: color-mix(in srgb, var(--surface-raised) 80%, var(--surface));
+	cursor: pointer;
+	transition: background 160ms;
+}
+
+.ruleCard[data-state="active"] {
+	background: var(--surface-raised);
+	cursor: default;
+}
+
+.ruleCard:not([data-state="active"]):hover {
+	background: var(--surface-raised);
+}
+
+.ruleCardBody {
+	height: 100%;
+	padding: 10px 14px;
+	gap: 14px;
+	align-items: center;
+	opacity: 0.5;
+	transition: opacity 160ms;
+}
+
+.ruleCardBody p {
+	margin: 0;
+	font-size: 16px;
+	line-height: 1.4;
+}
+
+/* Heading for the special pieces, set like the game's special-piece card. */
+.ruleCopy h4 {
+	margin: 0 0 6px;
+	font-family: 'Space Grotesk', sans-serif;
+	font-size: 17px;
+	font-weight: 700;
+	line-height: 1.25;
+}
+
+.ruleCopy h4 span {
+	color: var(--muted);
+	font-weight: 600;
+}
+
+.ruleCard[data-state="active"] .ruleCardBody {
+	opacity: 1;
+	animation: howToPlayCoachIn 260ms ease-out;
+}
+
+.ruleCard:not([data-state="active"]):hover .ruleCardBody {
+	opacity: 0.75;
+}
+
+/* Cards that aren't open hold still on their first frame. */
+.ruleCard:not([data-state="active"]) * {
+	animation-play-state: paused !important;
+}
+
+@media (max-width: 640px) {
+	.ruleDeck {
+		--s: 28px;
+		height: 168px;
+	}
+
+	.ruleCardBody {
+		gap: 10px;
+		padding: 8px 10px;
+	}
+
+	.ruleCardBody p {
+		margin: 0;
+		font-size: 15px;
+	}
+
+	.ruleCopy h4 {
+		margin-bottom: 4px;
+		font-size: 16px;
+	}
+
+	.ruleCardBody .rulesFigureFrame .howToPlayBoard {
+		--board-cell-size: 14px;
+		--board-pad-size: 3px;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ruleCard[data-state="active"] .ruleCardBody {
+		animation: none;
+	}
+}
+
+/* ---------- Lobby settings: look-alikes of the real lobby controls ---------- */
+
+/* One chip style for every control mentioned in the text, as tall as a line of it. */
+.rulesSection .rulesChip {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	width: auto;
+	height: 22px;
+	padding: 0 8px;
+	border: 1px solid var(--border-strong);
+	border-radius: 4px;
+	background: var(--surface-raised);
+	color: var(--text);
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 1;
+	vertical-align: middle;
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+.rulesChip svg {
+	width: 13px;
+	height: 13px;
+	stroke-width: 1.6;
+}
+
+.rulesSection .rulesChipToggle {
+	gap: 7px;
+	padding-right: 5px;
+}
+
+.rulesSection .rulesChipToggle i {
+	width: 28px;
+	height: 14px;
+	border-radius: 7px;
+}
+
+.rulesSection .rulesChipToggle i b {
+	top: 2px;
+	left: 2px;
+	width: 10px;
+	height: 10px;
+}
+
+.rulesBoardIcons {
+	display: inline-flex;
+	gap: 8px;
+	vertical-align: middle;
+}
+
+.rulesBoardIcons .lobbyBoardPreview {
+	--cell: 3px;
+	gap: 1px;
+}
+
+.rulesDial {
+	display: inline-block;
+	width: 44px;
+	height: 41px;
+	margin: -10px 0;
+	vertical-align: middle;
+	pointer-events: none;
+}
+
+.rulesDial .lobbyTimerControls {
+	display: block;
+	min-height: 0;
+	transform: scale(0.2);
+	transform-origin: top left;
+}
+
+.rulesDial .lobbyNoLimit {
+	display: none;
+}
+
+/* ---------- Controls grid ---------- */
+
+.ctGrid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 10px;
+}
+
+.ctTile {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	padding: 10px 10px 10px 10px;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background: var(--surface-raised);
+	color: var(--text);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.ctTile:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+.ctStageWrap {
+	display: block;
+	flex: none;
+}
+
+.ctStage {
+	--c: 14px;
+	position: relative;
+	display: grid;
+	place-items: center;
+	width: 60px;
+	height: 60px;
+	overflow: hidden;
+	border-radius: 4px;
+}
+
+.ctText {
+	display: grid;
+	gap: 6px;
+	min-width: 0;
+}
+
+.ctText b {
+	font-size: 15px;
+}
+
+.ctKeys {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 3px;
+	color: var(--text-soft);
+	font-size: 13px;
+}
+
+.ctKeys kbd {
+	display: inline-block;
+	min-width: 20px;
+	padding: 2px 4px;
+	border: 1px solid var(--border-strong);
+	border-bottom-width: 2px;
+	border-radius: 4px;
+	background: var(--surface);
+	color: var(--text);
+	font: 12px 'JetBrains Mono', monospace;
+	text-align: center;
+}
+
+.ctOr {
+	color: var(--muted);
+	font-size: 12px;
+}
+
+/* The little piece is the game's own piece: real Tile cells in a gameBoardPiece. */
+.ctPiece {
+	--board-cell-size: var(--c);
+	--board-columns: 2;
+	--board-rows: 3;
+	z-index: 2;
+	animation-duration: 3.2s;
+	animation-iteration-count: infinite;
+	animation-timing-function: ease-in-out;
+}
+
+.ct-rotate .ctPiece { animation-name: ctRotate; }
+.ct-rotateEdge .ctPiece { animation-name: ctRotate; transform: translateX(14px); }
+.ct-flip .ctPiece { animation-name: ctFlip; }
+.ct-flipEdge .ctPiece { animation-name: ctFlip; transform: translateX(-14px); }
+
+.ctEdge {
+	position: absolute;
+	top: 8px;
+	bottom: 8px;
+	width: 3px;
+	border-radius: 2px;
+	background: var(--accent);
+	opacity: 0.8;
+	animation: ctEdgePulse 3.2s ease-in-out infinite;
+}
+
+.ctEdge.right { right: 4px; }
+.ctEdge.left { left: 4px; }
+
+/* Rotate: quarter turns, counter-clockwise like the game. */
+@keyframes ctRotate {
+	0%, 12% { rotate: 0deg; }
+	25%, 37% { rotate: -90deg; }
+	50%, 62% { rotate: -180deg; }
+	75%, 87% { rotate: -270deg; }
+	100% { rotate: -360deg; }
+}
+
+/* Flip: turns over like a card. */
+@keyframes ctFlip {
+	0%, 20% { scale: 1 1; }
+	40%, 70% { scale: -1 1; }
+	90%, 100% { scale: 1 1; }
+}
+
+@keyframes ctEdgePulse {
+	0%, 100% { opacity: 0.35; }
+	20%, 80% { opacity: 1; }
+}
+
+@media (max-width: 640px) {
+	.ctTile {
+		gap: 10px;
+		padding: 8px 10px 8px 8px;
+	}
+
+	.ctStage {
+		--c: 10px;
+		width: 56px;
+		height: 56px;
+	}
+
+	.ctText b { font-size: 14px; }
+	.ctKeys { font-size: 12.5px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ctPiece, .ctEdge { animation: none; }
+}

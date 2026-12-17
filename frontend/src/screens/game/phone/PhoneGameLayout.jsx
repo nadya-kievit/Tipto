@@ -14,6 +14,7 @@ import usePhoneDrag from './usePhoneDrag'
 import usePhoneZoomDrag from './usePhoneZoomDrag'
 import usePhoneView from './usePhoneView'
 import '../styles/board.css'
+import { HowToPlayDialog } from '../../howToPlay/HowToPlay'
 
 const ICONS = {
 	people: (
@@ -241,6 +242,7 @@ export default function PhoneGameLayout({
 	const [overlay, setOverlay] = useState(null)
 	const [expanded, setExpanded] = useState(null)
 	const [copied, setCopied] = useState(false)
+	const [helpOpen, setHelpOpen] = useState(false)
 	const [metrics, setMetrics] = useState({ cell: 1, gap: 1, pad: 0, frame: 0, tray: 11 })
 
 	const bounds = playableBounds(board)
@@ -437,6 +439,7 @@ export default function PhoneGameLayout({
 							<b>{roomCode}</b>
 							<button onClick={copyRoom}>{copied ? '\u2713' : <Icon kind="copy" />}</button>
 						</div>
+						<button className="helpBtn" onClick={() => setHelpOpen(true)}>How to play</button>
 						<button className="leaveBtn" onClick={onQuit} disabled={isQuitting}>Leave room</button>
 					</section>
 				)}
@@ -450,6 +453,7 @@ export default function PhoneGameLayout({
 					/>
 				)}
 			</header>
+			{helpOpen && <HowToPlayDialog playerColor={me.color} onClose={() => setHelpOpen(false)} />}
 			<main className="boardZone">
 				{zoom ? (
 					<>

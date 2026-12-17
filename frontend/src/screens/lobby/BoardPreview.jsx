@@ -1,7 +1,7 @@
 import { getPlayerColorHex } from '../playerColors'
 import { previewPlacements } from './previewPlacements'
 
-const BOARDS = [
+export const BOARDS = [
 	{
 		id: 'square',
 		label: 'Classic',

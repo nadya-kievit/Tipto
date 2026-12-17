@@ -3,7 +3,7 @@
 // (rounded corners included). Window edges cut it off by themselves.
 export const CURSOR_COVERING_UI = [
 	'.homeLogo', '.homeCard', '.homeError',
-	'.appHeader', '.headerMenuPanel',
+	'.appHeader', '.headerMenuPanel', '.howToPlayDialog', '.headerHelp.floating',
 	'.lobbyPanel', '.lobbyFooter', '.lobbyLoading', '.lobbyError',
 ].join(', ')
 

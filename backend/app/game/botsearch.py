@@ -45,6 +45,7 @@ SEARCH_SECONDS = 3.0      # total thinking time per move in the live game
 ENDGAME_SECONDS = 1.5     # share of that the exact solver may use
 
 CANDIDATES = 8            # moves from the rulebook ranking that get looked at
+SCOUT_CANDIDATES = 2      # the best Scout placements are always looked at too (0 = only when rule H3 allows it)
 PHASE_B_KEEP = 5          # candidates that go on to the two-round look
 PHASE_C_KEEP = 3          # ... and the best of those get a three-round look if time is left
 OPP_TOP = 3               # an opponent is predicted to play one of their top 3 moves
@@ -572,7 +573,13 @@ def search_move(state, index, weights=None, rng=random, seconds=SEARCH_SECONDS, 
 
     # bigger late positions: look ahead briefly, then give the rest of the time to the exact solver
     late = total <= ENDGAME_LATE_MOVES and total > ENDGAME_MAX_MOVES
-    move, path = _look_ahead(state, index, ranked, weights, rng, started + (ENDGAME_LOOK_SECONDS if late else seconds), diag, stride)
+    extras = []
+    ps = state.players[index]
+    if SCOUT_CANDIDATES and ps.started and any(p[2] == "scout" and not p[3] for p in ps.pieces):
+        taken = {(piece[0], mask) for _, piece, mask in ranked[:CANDIDATES]}
+        scout_ranked, _ = rank_moves(state, index, weights, rng, scouts="only")
+        extras = [item for item in scout_ranked[:SCOUT_CANDIDATES] if (item[1][0], item[2]) not in taken]
+    move, path = _look_ahead(state, index, ranked, extras, weights, rng, started + (ENDGAME_LOOK_SECONDS if late else seconds), diag, stride)
     if late:
         exact = solve_endgame(state, index, ordered, deadline, None, ENDGAME_LATE_MOVES)
         if exact is not None:
@@ -580,12 +587,12 @@ def search_move(state, index, weights=None, rng=random, seconds=SEARCH_SECONDS, 
     return done(move, path)
 
 
-def _look_ahead(state, index, ranked, weights, rng, deadline, diag, stride):
+def _look_ahead(state, index, ranked, extras, weights, rng, deadline, diag, stride):
     """The lookahead proper; returns (move, path name)."""
     ctx = _Context(weights, rng)
     entries = [
         {"move": (piece[0], mask), "prior": final, "a": None, "b": None, "c": None}
-        for final, piece, mask in ranked[:CANDIDATES]
+        for final, piece, mask in list(ranked[:CANDIDATES]) + list(extras)
     ]
 
     def blended(entry, key):

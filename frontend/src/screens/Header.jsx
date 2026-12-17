@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { Copy, Check } from 'lucide-react'
 import { copyText } from '../services/clipboard'
 import HeaderMenu from './HeaderMenu'
+import HowToPlay from './howToPlay/HowToPlay'
 import './header.css'
 
-export default function Header({ screen, gameId, onLeave, leaveDisabled = false, onCopyError, children }) {
+export default function Header({ screen, gameId, onLeave, leaveDisabled = false, onCopyError, playerColor, children }) {
 	const [copied, setCopied] = useState(false)
 	const copyTimer = useRef(null)
 
@@ -39,6 +40,7 @@ export default function Header({ screen, gameId, onLeave, leaveDisabled = false,
 			}
 
 			<div className="headerActions">
+				<HowToPlay compact={screen === 'game'} playerColor={playerColor} />
 				{screen == 'lobby' && (
 					<div className="headerInvite">
 						<div className="headerRoomCode">
