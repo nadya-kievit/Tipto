@@ -134,6 +134,7 @@
 	max-height: calc(100dvh - 32px);
 	padding: 0;
 	overflow: hidden;
+	overscroll-behavior: none;
 	flex-direction: column;
 	border: 1px solid var(--border);
 	border-radius: 8px;
@@ -174,6 +175,14 @@
 	outline-offset: 2px;
 }
 
+/* On touch screens the dialog puts focus on the X as it opens; no ring there. */
+@media (hover: none) {
+	.howToPlayDialog button:focus-visible,
+	.ruleDeck:focus-visible {
+		outline: none;
+	}
+}
+
 .howToPlayDialog svg {
 	width: 18px;
 	height: 18px;
@@ -187,6 +196,7 @@
 	gap: 12px;
 	flex: none;
 	padding: 14px 14px 10px 22px;
+	touch-action: none;
 }
 
 .howToPlayEyebrow {
@@ -427,7 +437,7 @@
 	flex: 1;
 	min-height: 0;
 	overflow-y: auto;
-	overscroll-behavior: contain;
+	overscroll-behavior: none;
 	scrollbar-color: var(--border-strong) transparent;
 }
 
@@ -889,13 +899,13 @@
 
 @media (max-width: 640px) {
 	.ruleDeck {
-		--s: 28px;
-		height: 168px;
+		--s: 22px;
+		height: 126px;
 	}
 
 	.ruleCardBody {
 		gap: 10px;
-		padding: 8px 10px;
+		padding: 6px 12px;
 	}
 
 	.ruleCardBody p {
@@ -1018,6 +1028,13 @@
 	font: inherit;
 	text-align: left;
 	cursor: pointer;
+	-webkit-tap-highlight-color: transparent;
+}
+
+/* On a phone the tiles are plain boxes, not buttons. */
+div.ctTile {
+	cursor: default;
+	user-select: none;
 }
 
 .ctTile:focus-visible {
@@ -1090,23 +1107,9 @@
 }
 
 .ct-rotate .ctPiece { animation-name: ctRotate; }
-.ct-rotateEdge .ctPiece { animation-name: ctRotate; transform: translateX(14px); }
+.ct-rotateEdge .ctPiece { animation-name: ctRotate; }
 .ct-flip .ctPiece { animation-name: ctFlip; }
-.ct-flipEdge .ctPiece { animation-name: ctFlip; transform: translateX(-14px); }
-
-.ctEdge {
-	position: absolute;
-	top: 8px;
-	bottom: 8px;
-	width: 3px;
-	border-radius: 2px;
-	background: var(--accent);
-	opacity: 0.8;
-	animation: ctEdgePulse 3.2s ease-in-out infinite;
-}
-
-.ctEdge.right { right: 4px; }
-.ctEdge.left { left: 4px; }
+.ct-flipEdge .ctPiece { animation-name: ctFlip; }
 
 /* Rotate: quarter turns, counter-clockwise like the game. */
 @keyframes ctRotate {
@@ -1122,11 +1125,6 @@
 	0%, 20% { scale: 1 1; }
 	40%, 70% { scale: -1 1; }
 	90%, 100% { scale: 1 1; }
-}
-
-@keyframes ctEdgePulse {
-	0%, 100% { opacity: 0.35; }
-	20%, 80% { opacity: 1; }
 }
 
 @media (max-width: 640px) {
@@ -1146,5 +1144,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.ctPiece, .ctEdge { animation: none; }
+	.ctPiece { animation: none; }
 }

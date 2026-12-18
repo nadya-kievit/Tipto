@@ -11,7 +11,7 @@ export const PHONE_ZOOM = Object.freeze({
  gain: 1.7,
  startGap: 16,
  startHalf: 40,
- push: 10,
+ push: 1,
  slow: 150,
  stillSeconds: 0.25,
  inSeconds: 0.9,
@@ -28,8 +28,9 @@ export const PHONE_ZOOM = Object.freeze({
  calm: 7,
  miniCell: 2.4,
  pickMs: 120,
- repeatDelayMs: 600,
- repeatMs: 400
+ repeatDelayMs: 400,
+ repeatMs: 400,
+ rearmGap: 8
 })
 export const usesZoom = game => game.players.length >= 4 && game.players.length <= 6
 export const smoothstep = t => t * t * (3 - 2 * t)

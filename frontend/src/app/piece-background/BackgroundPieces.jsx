@@ -187,8 +187,10 @@ function BackgroundPieces({
 			paint()
 			if (cursor?.element) {
 				const position = cursor.visible ? simulation.cursorPosition() : null
-				if (!position) hideLogo(cursor.element)
-				if (position) {
+				// A finger pushes the pieces without a logo being shown.
+				const showLogo = Boolean(position) && cursor.showLogo !== false
+				if (!showLogo) hideLogo(cursor.element)
+				if (showLogo) {
 					clearTimeout(fadeTimer)
 					fadeTimer = 0
 					cursor.element.style.transition = ''

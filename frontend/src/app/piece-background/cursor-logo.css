@@ -17,3 +17,8 @@
 .pregameCursorEnabled :where(.homeLogo, .homeCard, .appHeader, .lobbyPanel, .lobbyFooter, .lobbyLoading, .lobbyError) {
 	cursor: auto;
 }
+
+/* A finger pushes the background's pieces; see CursorLogo. */
+.pregameNoPan .pregameShell {
+	touch-action: none;
+}

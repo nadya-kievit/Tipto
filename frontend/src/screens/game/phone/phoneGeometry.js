@@ -46,20 +46,53 @@ export function phonePortalPose({ rawLeft, width }, { left, right }) {
  return { left: rawLeft, contact: null }
 }
 
-export function phoneTarget({ board, me, players, piece, bounds, rect, pose, stride }) {
- if (pose.cx <= rect.left || pose.cx >= rect.right || pose.cy <= rect.top || pose.cy >= rect.bottom) return null
- const row = (pose.top - rect.top) / stride + bounds.row
- const col = (pose.left - rect.left) / stride + bounds.col
+function* ring(row, col, radius) {
+ for (let r = row - radius; r <= row + radius; r++) {
+  if (r === row - radius || r === row + radius) {
+   for (let c = col - radius; c <= col + radius; c++) yield [r, c]
+  } else {
+   yield [r, col - radius]
+   yield [r, col + radius]
+  }
+ }
+}
+
+// The legal spot nearest the piece, anywhere on the board. A piece held over the
+// board area always shows one if its current orientation fits anywhere; the board
+// area runs down to `rect.reach` (the top of the tray), not just the grid itself.
+// `cache` remembers which spots are legal, per orientation, for the length of a drag.
+export function phoneTarget({ board, me, players, piece, bounds, rect, pose, stride, cache = new Map() }) {
+ const reach = Math.max(rect.bottom, rect.reach ?? 0)
+ if (pose.cx <= rect.left || pose.cx >= rect.right || pose.cy <= rect.top || pose.cy >= reach) return null
  const oriented = displayCells(piece.cells, piece.rotation, piece.flipped)
- let best = null, distance = Infinity
- for (let r = Math.round(row) - 3; r <= Math.round(row) + 3; r++) {
-  for (let c = Math.round(col) - 3; c <= Math.round(col) + 3; c++) {
-   const d = (r - row) ** 2 + (c - col) ** 2
-   if (d >= distance) continue
-   const cells = oriented.map(([dr, dc]) => ({ row: r + dr, col: c + dc }))
-   if (!isValidPlacement(board, cells, me, !me.pieces.some(p => p.placed), players, piece.ability)) continue
-   best = { key: `${r},${c}:${piece.rotation || 0}:${!!piece.flipped}`, cells }
-   distance = d
+ const rows = Math.max(...oriented.map(([r]) => r)) + 1
+ const cols = Math.max(...oriented.map(([, c]) => c)) + 1
+ const maxRow = bounds.rows - rows
+ const maxCol = bounds.cols - cols
+ if (maxRow < 0 || maxCol < 0) return null
+ // Where the piece's top-left cell sits, in cells from the top-left of the playable area.
+ const row = (pose.top - rect.top) / stride
+ const col = (pose.left - rect.left) / stride
+ const startRow = Math.min(maxRow, Math.max(0, Math.round(row)))
+ const startCol = Math.min(maxCol, Math.max(0, Math.round(col)))
+ const isFirstMove = !me.pieces.some(p => p.placed)
+ let best = null
+ let bestDistance = Infinity
+ for (let radius = 0; radius <= Math.max(maxRow, maxCol); radius++) {
+  if (best && radius > Math.sqrt(bestDistance) + 1) break
+  for (const [r, c] of ring(startRow, startCol, radius)) {
+   if (r < 0 || c < 0 || r > maxRow || c > maxCol) continue
+   const distance = (r - row) ** 2 + (c - col) ** 2
+   if (distance >= bestDistance) continue
+   const key = `${r},${c}:${piece.rotation || 0}:${!!piece.flipped}`
+   if (!cache.has(key)) {
+    const cells = oriented.map(([dr, dc]) => ({ row: bounds.row + r + dr, col: bounds.col + c + dc }))
+    cache.set(key, isValidPlacement(board, cells, me, isFirstMove, players, piece.ability) ? cells : null)
+   }
+   const cells = cache.get(key)
+   if (!cells) continue
+   best = { key, cells }
+   bestDistance = distance
   }
  }
  return best

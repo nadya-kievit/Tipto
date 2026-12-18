@@ -71,7 +71,7 @@ function GameScreen({ gameId, onLeaveGame, onNewGame, onNeedsColor, onRegisterLe
 	const playablePieceNames = useMemo(() => {
 		const playableNames = new Set()
 
-		if (!me || isPhoneGame) return playableNames
+		if (!me) return playableNames
 
 		if (game?.status !== 'playing') {
 			for (const piece of me.pieces) {
@@ -98,7 +98,7 @@ function GameScreen({ gameId, onLeaveGame, onNewGame, onNeedsColor, onRegisterLe
 		}
 
 		return playableNames
-	}, [board, game?.players, game?.status, isPhoneGame, me])
+	}, [board, game?.players, game?.status, me])
 
 	const selectedPiece = useMemo(() => 
 		pieces.find(piece =>
@@ -543,10 +543,16 @@ function GameScreen({ gameId, onLeaveGame, onNewGame, onNeedsColor, onRegisterLe
 				board={board}
 				canMove={canMove}
 				pieces={pieces}
+				playablePieceNames={playablePieceNames}
+				isTie={isTie}
+				winner={winner}
+				resultColor={resultColor}
+				isRestarting={isRestarting}
+				onRestart={handleRestart}
 				selectedPiece={phoneSelectedPiece}
 				selectedPieceName={phoneSelectedPiece?.name || null}
-				onStage={name => {
-					if (name && name !== selectedPieceName) playSound('pickup-piece')
+				onStage={(name, options) => {
+					if (name && name !== selectedPieceName && !options?.quiet) playSound('pickup-piece')
 					setSelectedPieceName(name)
 				}}
 				onRotate={handlePhoneRotate}

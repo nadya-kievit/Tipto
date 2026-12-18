@@ -507,6 +507,8 @@
 }
 
 .gamePage.gameLoading {
+	/* The page is exactly screen-sized; its padding must not add to that. */
+	box-sizing: border-box;
 	align-items: center;
 	justify-content: center;
 	gap: 24px;

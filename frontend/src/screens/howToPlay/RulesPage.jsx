@@ -103,12 +103,10 @@ function RuleDeck() {
 	)
 }
 
-// One small L piece doing the action, looped. Tap or the real keys replay it.
+// One small L piece doing the action, looped. On a computer a click or the real keys replay it.
 function ControlPiece({ action }) {
 	return (
 		<span className={`ctStage ct-${action}`} aria-hidden="true">
-			{action === 'rotateEdge' && <span className="ctEdge right" />}
-			{action === 'flipEdge' && <span className="ctEdge left" />}
 			<span className="ctPiece gameBoardPiece">
 				{[[1, 1], [2, 1], [3, 1], [3, 2]].map(([row, col]) => (
 					<Tile key={`${row},${col}`} color="var(--howto-you)" style={{ gridRow: row, gridColumn: col }} />
@@ -124,8 +122,8 @@ const DESKTOP_CONTROLS = [
 ]
 
 const PHONE_CONTROLS = [
-	{ id: 'rotateEdge', name: 'Rotate', keys: [{ label: 'Hold at the right edge', plain: true }] },
-	{ id: 'flipEdge', name: 'Flip', keys: [{ label: 'Hold at the left edge', plain: true }] },
+	{ id: 'rotateEdge', name: 'Rotate', keys: [{ label: 'Hold the piece against the portal on the right side.', plain: true }] },
+	{ id: 'flipEdge', name: 'Flip', keys: [{ label: 'Hold the piece against the portal on the left side.', plain: true }] },
 ]
 
 function ControlGrid() {
@@ -144,15 +142,17 @@ function ControlGrid() {
 		return () => window.removeEventListener('keydown', onKey)
 	}, [])
 
+	// On a phone the tiles only show the motion: plain boxes, nothing to tap.
+	const Tag = phoneDevice ? 'div' : 'button'
+
 	return (
 		<div className="ctGrid">
 			{controls.map(control => (
-				<button
+				<Tag
 					key={control.id}
-					type="button"
 					className="ctTile"
 					aria-label={`${control.name}: ${control.keys.map(key => key.or ? 'or' : key.label).join(' ')}`}
-					onClick={() => replay(control.id)}
+					{...(phoneDevice ? { role: 'group' } : { type: 'button', onClick: () => replay(control.id) })}
 				>
 					<span key={plays[control.id] || 0} className="ctStageWrap"><ControlPiece action={control.id} /></span>
 					<span className="ctText">
@@ -165,7 +165,7 @@ function ControlGrid() {
 									: <kbd key={index}>{key.label}</kbd>)}
 						</span>
 					</span>
-				</button>
+				</Tag>
 			))}
 		</div>
 	)

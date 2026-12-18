@@ -15,8 +15,89 @@ function readSeen() {
 	}
 }
 
+// On a phone the panel is a sheet: pull it down (from the top of the page, or by
+// its title bar) and it follows the finger; let go past a short distance, or with
+// a quick flick, and it slides away and closes. Otherwise it springs back.
+const CLOSE_DISTANCE = 110
+const CLOSE_SPEED = 0.6
+
+function useSwipeToClose(dialog, body) {
+	useEffect(() => {
+		const element = dialog.current
+		const scroller = body.current
+		const phone = window.matchMedia('(max-width: 640px)')
+		let start = null
+		let offset = 0
+		let dragging = false
+
+		const settle = () => {
+			element.style.transition = 'transform 200ms ease-out'
+			element.style.transform = ''
+		}
+
+		const onStart = event => {
+			if (!phone.matches || event.touches.length !== 1) { start = null; return }
+			const touch = event.touches[0]
+			start = {
+				x: touch.clientX,
+				y: touch.clientY,
+				time: performance.now(),
+				atTop: scroller.scrollTop <= 0 || !scroller.contains(event.target),
+			}
+			dragging = false
+			offset = 0
+			element.style.transition = ''
+		}
+
+		const onMove = event => {
+			if (!start) return
+			const touch = event.touches[0]
+			const dx = touch.clientX - start.x
+			const dy = touch.clientY - start.y
+			if (!dragging) {
+				// Only a mostly-vertical pull down from the top starts the swipe.
+				if (dy > 8 && dy > Math.abs(dx) && start.atTop) dragging = true
+				else if (dy < -8 || Math.abs(dx) > 8) start = null
+				if (!dragging) return
+			}
+			if (event.cancelable) event.preventDefault()
+			offset = Math.max(0, dy - 8)
+			element.style.transform = `translateY(${offset}px)`
+		}
+
+		const onEnd = event => {
+			if (!start) return
+			const swiped = dragging
+			const speed = offset / Math.max(1, performance.now() - start.time)
+			start = null
+			dragging = false
+			if (!swiped) return
+			if (event.type !== 'touchcancel' && (offset > CLOSE_DISTANCE || (speed > CLOSE_SPEED && offset > 40))) {
+				element.style.transition = 'transform 180ms ease-in'
+				element.style.transform = `translateY(${window.innerHeight}px)`
+				setTimeout(() => element.close(), 170)
+			} else {
+				settle()
+			}
+		}
+
+		element.addEventListener('touchstart', onStart, { passive: true })
+		element.addEventListener('touchmove', onMove, { passive: false })
+		element.addEventListener('touchend', onEnd)
+		element.addEventListener('touchcancel', onEnd)
+		return () => {
+			element.removeEventListener('touchstart', onStart)
+			element.removeEventListener('touchmove', onMove)
+			element.removeEventListener('touchend', onEnd)
+			element.removeEventListener('touchcancel', onEnd)
+		}
+	}, [dialog, body])
+}
+
 export function HowToPlayDialog({ onClose, playerColor }) {
 	const dialog = useRef(null)
+	const body = useRef(null)
+	useSwipeToClose(dialog, body)
 
 	const onCloseRef = useRef(onClose)
 	onCloseRef.current = onClose
@@ -46,7 +127,7 @@ export function HowToPlayDialog({ onClose, playerColor }) {
 					<X />
 				</button>
 			</div>
-			<div className="howToPlayBody">
+			<div className="howToPlayBody" ref={body}>
 				<RulesPage />
 			</div>
 		</dialog>,

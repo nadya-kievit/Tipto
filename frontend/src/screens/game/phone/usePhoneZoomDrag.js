@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
 import { flushSync } from 'react-dom'
 import { displayCells, horizontalFlip } from '../piece/piecePresentation'
 import { isValidPlacement } from '../board/placementRules'
-import { PHONE_ZOOM as Z, initZoom, blendView, advanceZoom, piecePose, isOverBoard, cameraFollow, nearestVisiblePlacement } from './phoneZoom'
+import { PHONE_ZOOM as Z, piecePose, isOverBoard, nearestVisiblePlacement } from './phoneZoom'
 
 // Same .shape / .pieceFinish presentation as PhonePieceShape. Only this
 // outer float is scaled; page-colour bridges cover adjacent seams, never holes.
@@ -108,18 +108,6 @@ export default function usePhoneZoomDrag(rootRef, cameraRef, config, enabled) {
    float.style.transform = `translate3d(${pose.left}px, ${pose.top}px, 0) scale(${Z.step * camera.view.s / (drag.traySize + 1)})`
    for (const tab of tabs) tab.style.setProperty('--lh', `${Math.max(0, br.bottom - tab.getBoundingClientRect().bottom)}px`)
   }
-  const completeView = (d, valid, animate) => {
-   const returnOver = () => {
-    if (!valid) camera.showOverview(animate)
-   }
-   if (d.z && d.zp > 0 && d.zp < 1) {
-    if (d.zdir === 1) camera.goView({
-     ...d.z.end,
-     mode: 'zoom'
-    }, d.z.focus, animate, returnOver)
-    else camera.showOverview(animate)
-   } else returnOver()
-  }
   const finish = (place = false, animate = true, commit = true) => {
    stopPending()
    if (!drag) {
@@ -144,10 +132,10 @@ export default function usePhoneZoomDrag(rootRef, cameraRef, config, enabled) {
    d.el.classList.remove('touch', 'lifted', 'home')
    if (d.el.hasPointerCapture(d.id)) d.el.releasePointerCapture(d.id)
    if (commit) {
-    flushSync(() => cfg.onStage(d.piece.name))
+    // A piece that lands on the board makes the place sound alone, not a pick-up too.
+    flushSync(() => cfg.onStage(d.piece.name, { quiet: Boolean(valid) }))
     for (const action of d.turns) flushSync(() => action === 'rot' ? latest.current.onRotate(270) : latest.current.onFlip())
    }
-   completeView(d, valid, animate)
    if (valid) {
     float.hidden = true
     latest.current.onPlace(d.target.cells, d.piece)
@@ -222,75 +210,13 @@ export default function usePhoneZoomDrag(rootRef, cameraRef, config, enabled) {
     return
    }
    frame = requestAnimationFrame(tick)
-   const d = drag,
-    dt = Math.min(0.05, Math.max(0.001, (now - (d.previousTime ?? now - 16)) / 1000))
-   d.previousTime = now
-   let geometry = sync()
-   let {
+   const d = drag
+   // The camera never moves during a drag: no zooming in or out, no following
+   // the piece to the edges. Only a finger on the board (outside a drag) pans it.
+   const {
     pose,
     br
-   } = geometry
-   const {
-    gr
-   } = geometry
-   const instant = d.lastCentre ? Math.hypot(pose.cx - d.lastCentre[0], pose.cy - d.lastCentre[1]) / dt : 0
-   d.lastCentre = [pose.cx, pose.cy]
-   d.sp = d.sp * 0.7 + instant * 0.3
-   const turning = pose.cy <= br.bottom && Math.abs(pose.push) >= Z.push * 0.5 || now - d.lastTurn < Z.turnQuietMs
-   const previous = d.zp
-   const state = advanceZoom(d, {
-    over: d.moved && isOverBoard(pose, br),
-    moved: d.moved,
-    speed: d.sp,
-    centre: [pose.cx, pose.cy],
-    turning,
-    dt,
-    reduced: reduced()
-   })
-   Object.assign(d, state)
-   if (previous === 0 && d.zp > 0) {
-    const cells = d.target?.cells,
-     bounds = latest.current.bounds
-    const focus = cells ? [cells.reduce((a, c) => a + (c.col - bounds.col) * Z.step + Z.cell / 2, 0) / cells.length, cells.reduce((a, c) => a + (c.row - bounds.row) * Z.step + Z.cell / 2, 0) / cells.length] : [(pose.cx - gr.left) / camera.view.s, (pose.cy - gr.top) / camera.view.s]
-    d.z = initZoom(camera.size, camera.board, focus)
-   }
-   if (previous !== d.zp && d.z) {
-    Object.assign(camera.view, blendView(d.z, d.zp), {
-     mode: d.zp >= 1 ? 'zoom' : 'over'
-    })
-    camera.apply()
-    if (d.zp === 0) d.z = null
-    geometry = sync()
-    pose = geometry.pose
-    br = geometry.br
-   }
-   if (d.zp === 1) {
-    const cameraStep = cameraFollow(d.edges, {
-     pose,
-     rect: geometry.rect,
-     view: camera.view,
-     size: camera.size,
-     board: camera.board,
-     dt,
-     active: d.moved && !turning
-    })
-    d.edges = cameraStep.edges
-    if (cameraStep.dx || cameraStep.dy) {
-     camera.view.tx += cameraStep.dx
-     camera.view.ty += cameraStep.dy
-     camera.clampView()
-     camera.apply()
-     geometry = sync()
-     pose = geometry.pose
-     br = geometry.br
-    }
-    if (d.z) {
-     d.z.end = {
-      ...camera.view
-     }
-     d.z.focus = [(camera.size.width / 2 - camera.view.tx) / camera.view.s, (camera.size.height / 2 - camera.view.ty) / camera.view.s]
-    }
-   }
+   } = sync()
    const push = pose.cy <= br.bottom ? pose.push : 0
    const side = push < 0 ? 'flip' : push > 0 ? 'rot' : null
    const amount = Math.min(1, Math.abs(push) / Z.push)
@@ -302,7 +228,8 @@ export default function usePhoneZoomDrag(rootRef, cameraRef, config, enabled) {
     tab.style.setProperty('--amt', mine ? amount.toFixed(2) : 0)
     tab.classList.toggle('near', mine && amount >= 1)
    }
-   if (Math.abs(push) < Z.push * 0.5) d.armed = true
+   // A piece must back off a portal before touching it can turn it again.
+   if (Math.min(pose.left - br.left, br.right - pose.left - pose.width) >= Z.rearmGap) d.armed = true
    const full = d.moved && amount >= 1
    if (!full || side !== d.portalSide) d.nextTurn = 0
    if (full && d.armed) {
@@ -330,7 +257,6 @@ export default function usePhoneZoomDrag(rootRef, cameraRef, config, enabled) {
    cfg.closeOverlays()
    camera.stop(true)
    camera.setBusy(true)
-   const zp = camera.view.mode === 'zoom' ? 1 : 0
    drag = {
     ...p,
     piece: {
@@ -339,21 +265,11 @@ export default function usePhoneZoomDrag(rootRef, cameraRef, config, enabled) {
     turns: [],
     traySize: cfg.metrics.tray,
     moved: p.x !== p.sx || p.y !== p.sy,
-    zp,
-    zdir: 0,
-    sp: 0,
-    offT: 0,
-    stillT: 0,
-    seenBoard: false,
     armed: false,
     lastTurn: -Infinity,
-    edges: {},
     cache: new Map(),
     target: null
    }
-   if (zp) drag.z = initZoom(camera.size, camera.board, [(camera.size.width / 2 - camera.view.tx) / camera.view.s, (camera.size.height / 2 - camera.view.ty) / camera.view.s], {
-    ...camera.view
-   })
    p.el.setPointerCapture(p.id)
    p.el.classList.add('lifted')
    root.classList.add('dragging')

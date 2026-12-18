@@ -12,9 +12,12 @@ import {
 
 const PICKUP_DELAY_MS = 120
 const RETURN_DURATION_MS = 190
-const EDGE_REPEAT_DELAY_MS = 600
+// A held piece turns the moment it touches a portal, then again every interval:
+// the first repeat waits no longer than the rest, so the pace is even.
 const EDGE_REPEAT_INTERVAL_MS = 400
 const PORTAL_RELEASE_DISTANCE = 6
+// A piece must back off this far from a portal before touching it can turn it again.
+const PORTAL_REARM_DISTANCE = 8
 
 function readBoardRect(root) {
 	const grid = root.querySelector('.phoneBoard')
@@ -25,6 +28,8 @@ function readBoardRect(root) {
 		top: top + inset,
 		right: right - inset,
 		bottom: bottom - inset,
+		// A piece counts as over the board anywhere above the tray, not just over the grid.
+		reach: root.querySelector('.tray').getBoundingClientRect().top,
 	}
 }
 
@@ -92,8 +97,11 @@ export function createPhoneDragController(root, getConfig) {
 		clearDragVisuals(root, portals, ghost, element)
 		if (element.hasPointerCapture(pointerId)) element.releasePointerCapture(pointerId)
 
+		// A piece that lands on the board makes the place sound alone, not a pick-up too.
+		const placing = Boolean(attemptPlacement && canDrag() && moved && target)
+
 		if (commitOrientation) {
-			flushSync(() => getConfig().onStage(piece.name))
+			flushSync(() => getConfig().onStage(piece.name, { quiet: placing }))
 			for (const action of turns) {
 				flushSync(() => {
 					if (action === 'rot') getConfig().onRotate(270)
@@ -102,7 +110,7 @@ export function createPhoneDragController(root, getConfig) {
 			}
 		}
 
-		if (attemptPlacement && canDrag() && moved && target) {
+		if (placing) {
 			floatingPiece.hidden = true
 			getConfig().onPlace(target.cells, piece)
 		} else if (animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -146,7 +154,6 @@ export function createPhoneDragController(root, getConfig) {
 
 	function updateEdgeInteraction(pose, portalPose) {
 		const besideBoard = pose.cy <= drag.rect.bottom
-		const push = besideBoard ? pose.push : 0
 		const { left, right } = drag.portalEdges
 		let side = null
 		if (besideBoard && drag.moved) {
@@ -154,7 +161,7 @@ export function createPhoneDragController(root, getConfig) {
 			const heldFlip = drag.edgeSide === 'flip' && drag.x <= drag.edgeContactX + PORTAL_RELEASE_DISTANCE
 			const heldRotate = drag.edgeSide === 'rot' && drag.x >= drag.edgeContactX - PORTAL_RELEASE_DISTANCE
 			if (heldFlip || heldRotate) side = drag.edgeSide
-			else if (Math.abs(push) >= 12) side = portalPose.contact
+			else side = portalPose.contact
 		}
 
 		const proximity = {
@@ -170,7 +177,8 @@ export function createPhoneDragController(root, getConfig) {
 			drag.edgeContactX = drag.x
 		}
 		if (!side) {
-			if (Math.abs(push) < 3.6) drag.armed = true
+			const clearance = Math.min(portalPose.left - left, right - portalPose.left - pose.width)
+			if (clearance >= PORTAL_REARM_DISTANCE) drag.armed = true
 			return null
 		}
 
@@ -183,7 +191,7 @@ export function createPhoneDragController(root, getConfig) {
 		if (drag.armed) {
 			drag.armed = false
 			turnPiece(side)
-			drag.repeatTimer = setTimeout(() => repeatTurn(side), EDGE_REPEAT_DELAY_MS)
+			drag.repeatTimer = setTimeout(() => repeatTurn(side), EDGE_REPEAT_INTERVAL_MS)
 		}
 		return side
 	}
@@ -191,7 +199,7 @@ export function createPhoneDragController(root, getConfig) {
 	function updatePlacementPreview(pose) {
 		const { board, me, game: { players }, bounds } = getConfig()
 		const { moved, piece, rect, stride } = drag
-		const target = moved ? phoneTarget({ board, me, players, piece, bounds, rect, pose, stride }) : null
+		const target = moved ? phoneTarget({ board, me, players, piece, bounds, rect, pose, stride, cache: drag.cache }) : null
 		const targetKey = target?.key || null
 		if (targetKey === drag.targetKey) return
 
@@ -252,8 +260,11 @@ export function createPhoneDragController(root, getConfig) {
 			cell: metrics.cell,
 			gap: metrics.gap,
 			traySize: metrics.tray,
+			cache: new Map(),
 			moved: pickup.x !== pickup.sx || pickup.y !== pickup.sy,
-			armed: true,
+			// Armed once the piece is clear of both portals, so lifting a piece that
+			// starts against an edge does not turn it.
+			armed: false,
 		}
 
 		pickup.element.setPointerCapture(pickup.pointerId)

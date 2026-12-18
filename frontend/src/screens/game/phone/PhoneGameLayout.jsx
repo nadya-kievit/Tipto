@@ -15,6 +15,7 @@ import usePhoneZoomDrag from './usePhoneZoomDrag'
 import usePhoneView from './usePhoneView'
 import '../styles/board.css'
 import { HowToPlayDialog } from '../../howToPlay/HowToPlay'
+import PhoneAudio from './PhoneAudio'
 
 const ICONS = {
 	people: (
@@ -50,6 +51,25 @@ function score(player) {
 
 function Icon({ kind = 'chevron' }) {
 	return <svg viewBox="0 0 24 24">{ICONS[kind] || ICONS.chevron}</svg>
+}
+
+// Leaving asks first, like the room menu on a computer: Leave room, then Stay or Leave.
+function LeaveControl({ onQuit, disabled }) {
+	const [confirming, setConfirming] = useState(false)
+
+	if (!confirming) {
+		return <button className="leaveBtn" onClick={() => setConfirming(true)} disabled={disabled}>Leave room</button>
+	}
+
+	return (
+		<div className="leaveConfirm">
+			<p>Leave the game? A bot will take your place.</p>
+			<div className="leaveChoices">
+				<button className="stayBtn" onClick={() => setConfirming(false)} disabled={disabled}>Stay</button>
+				<button className="leaveBtn" onClick={onQuit} disabled={disabled}>Leave</button>
+			</div>
+		</div>
+	)
 }
 
 function Logo() {
@@ -233,7 +253,8 @@ function PlayerList({ players, currentPlayerId, myId, expanded, onExpand }) {
 }
 
 export default function PhoneGameLayout({
-	game, me, board, canMove, pieces,
+	game, me, board, canMove, pieces, playablePieceNames,
+	isTie, winner, resultColor, isRestarting, onRestart,
 	onStage, onRotate, onFlip, onPlace, onQuit, isQuitting, onCopyError, notice,
 }) {
 	const rootRef = useRef(null)
@@ -328,6 +349,7 @@ export default function PhoneGameLayout({
 	usePhoneZoomDrag(rootRef, cameraRef, dragConfig, zoom)
 
 	const current = game.players.find(player => player.id === game.currentPlayerId)
+	const finished = game.status === 'finished'
 	const players = [...game.players].sort((a, b) => score(b) - score(a))
 	const remaining = pieces.filter(piece => !piece.placed)
 	const abilities = new Map(game.players.flatMap(player => player.placedAbilities ? Object.entries(player.placedAbilities) : player.pieces
@@ -402,11 +424,21 @@ export default function PhoneGameLayout({
 						<Logo />
 						<Icon />
 					</button>
-					<div className="turn" style={{ '--pc': getPlayerColorHex(current?.color) }}>
+					<div className="turn" style={{ '--pc': finished ? resultColor : getPlayerColorHex(current?.color) }} role="status">
 						<span className="lbl">
-							{game.currentPlayerId === me.id ? 'Your turn' : `${current?.name || 'Player'}'s turn`}
+							{finished
+								? isTie
+									? "It's a tie!"
+									: winner?.id === me.id
+										? 'You won!'
+										: `${winner?.name || 'A player'} won!`
+								: game.currentPlayerId === me.id ? 'Your turn' : `${current?.name || 'Player'}'s turn`}
 						</span>
-						{game.turnEndsAt && (
+						{finished ? (
+							<button className="restartBtn" onClick={onRestart} disabled={isRestarting}>
+								{isRestarting ? 'Starting\u2026' : 'New game'}
+							</button>
+						) : game.turnEndsAt && (
 							<PhoneTimer
 								key={game.turnEndsAt}
 								endsAt={game.turnEndsAt}
@@ -439,8 +471,9 @@ export default function PhoneGameLayout({
 							<b>{roomCode}</b>
 							<button onClick={copyRoom}>{copied ? '\u2713' : <Icon kind="copy" />}</button>
 						</div>
+						<PhoneAudio />
 						<button className="helpBtn" onClick={() => setHelpOpen(true)}>How to play</button>
-						<button className="leaveBtn" onClick={onQuit} disabled={isQuitting}>Leave room</button>
+						<LeaveControl onQuit={onQuit} disabled={isQuitting} />
 					</section>
 				)}
 				{overlay === 'players' && (
@@ -473,7 +506,7 @@ export default function PhoneGameLayout({
 					{remaining.map(piece => (
 						<button
 							key={piece.name}
-							className="pc"
+							className={clsx('pc', !playablePieceNames.has(piece.name) && 'unplayable')}
 							data-piece={piece.name}
 							disabled={!canMove}
 							onContextMenu={event => event.preventDefault()}

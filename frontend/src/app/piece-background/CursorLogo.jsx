@@ -6,6 +6,10 @@ import './cursor-logo.css'
 // logo itself is a physics body there: BackgroundPieces moves it, shows it and
 // cuts it off where it slides under the window edges and the screen's panels.
 //
+// On a touch screen there is no logo to show: a finger pressed on the screen
+// pushes the pieces in the same way, through an invisible square of the same
+// size, and lifting the finger takes it away.
+//
 // The logo purely represents the mouse. Each position the browser reports moves
 // it there; with no report, it stays put. When the browser loses track of the
 // mouse (it left the window, or the window lost focus), the logo simply stays
@@ -17,14 +21,18 @@ function CursorLogo({ cellSize = 28, opacity = 0.3, cursorRef }) {
 
 	useEffect(() => {
 		const logo = logoRef.current
-		const cells = [...logo.children].map(tile => ({
-			x: tile.offsetLeft, y: tile.offsetTop,
-			width: tile.offsetWidth, height: tile.offsetHeight,
-		}))
 		const size = halfSize * 2
+		// A touch screen pushes with a solid square, not the logo's three tiles.
+		const cells = window.matchMedia('(pointer: coarse)').matches
+			? [{ x: 0, y: 0, width: size, height: size }]
+			: [...logo.children].map(tile => ({
+				x: tile.offsetLeft, y: tile.offsetTop,
+				width: tile.offsetWidth, height: tile.offsetHeight,
+			}))
 		let pointer = null // the last position the browser reported
 		let lostTrack = true // the browser stopped reporting the mouse
 		let teleportId = 0 // changes when the mouse turns up somewhere new
+		let touching = false // a finger or pen is pressed on the screen
 
 		const share = () => {
 			if (!cursorRef) return
@@ -32,6 +40,7 @@ function CursorLogo({ cellSize = 28, opacity = 0.3, cursorRef }) {
 				x: (pointer?.x ?? 0) - halfSize,
 				y: (pointer?.y ?? 0) - halfSize,
 				visible: Boolean(pointer),
+				showLogo: !touching,
 				teleportId,
 				width: size,
 				height: size,
@@ -39,13 +48,24 @@ function CursorLogo({ cellSize = 28, opacity = 0.3, cursorRef }) {
 				element: logo,
 			}
 		}
+		// A finger or pen lifted (or the browser took the gesture over, to scroll).
+		const release = () => {
+			if (!touching) return
+			touching = false
+			pointer = null
+			lostTrack = true
+			share()
+		}
 		const follow = event => {
 			if (event.pointerType !== 'mouse') {
-				// A touch or pen: no mouse to show.
-				pointer = null
-				lostTrack = true
+				// A touch or pen pushes the pieces only while it is pressed.
+				if (!(event.buttons & 1)) return release()
+				if (!touching) teleportId++
+				touching = true
+				pointer = { x: event.clientX, y: event.clientY }
 				return share()
 			}
+			if (touching) release()
 			if (lostTrack) teleportId++
 			lostTrack = false
 			pointer = { x: event.clientX, y: event.clientY }
@@ -54,6 +74,10 @@ function CursorLogo({ cellSize = 28, opacity = 0.3, cursorRef }) {
 		// The browser lost track of the mouse: the logo stays where it was last seen.
 		const lose = () => {
 			lostTrack = true
+			release()
+		}
+		const lift = event => {
+			if (event.pointerType !== 'mouse') release()
 		}
 		const leave = event => {
 			if (!event.relatedTarget) lose()
@@ -62,6 +86,9 @@ function CursorLogo({ cellSize = 28, opacity = 0.3, cursorRef }) {
 		share()
 		document.addEventListener('pointermove', follow, { passive: true })
 		document.addEventListener('pointerover', follow, { passive: true })
+		document.addEventListener('pointerdown', follow, { passive: true })
+		document.addEventListener('pointerup', lift, { passive: true })
+		document.addEventListener('pointercancel', lift, { passive: true })
 		document.addEventListener('pointerout', leave)
 		document.addEventListener('visibilitychange', lose)
 		window.addEventListener('blur', lose)
@@ -69,11 +96,33 @@ function CursorLogo({ cellSize = 28, opacity = 0.3, cursorRef }) {
 			if (cursorRef) cursorRef.current = null
 			document.removeEventListener('pointermove', follow)
 			document.removeEventListener('pointerover', follow)
+			document.removeEventListener('pointerdown', follow)
+			document.removeEventListener('pointerup', lift)
+			document.removeEventListener('pointercancel', lift)
 			document.removeEventListener('pointerout', leave)
 			document.removeEventListener('visibilitychange', lose)
 			window.removeEventListener('blur', lose)
 		}
 	}, [halfSize, cursorRef])
+
+	// The browser takes a touch that moves over to scroll the page, which would
+	// cancel the push after a few pixels. While the screen has nothing to scroll,
+	// it is told to leave the touch alone (a screen that does scroll keeps scrolling).
+	useEffect(() => {
+		const shell = document.querySelector('.pregameShell')
+		const scroller = document.getElementById('root')
+		if (!shell || !scroller) return undefined
+		const root = document.documentElement
+		const update = () => root.classList.toggle('pregameNoPan', scroller.scrollHeight <= scroller.clientHeight + 1)
+		update()
+		const observer = new ResizeObserver(update)
+		observer.observe(shell)
+		observer.observe(scroller)
+		return () => {
+			observer.disconnect()
+			root.classList.remove('pregameNoPan')
+		}
+	}, [])
 
 	return <div
 		ref={logoRef}
